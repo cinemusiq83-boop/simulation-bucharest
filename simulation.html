@@ -1,0 +1,2033 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<script>
+/* SIMULATION : fausse l'heure de la page (ne pas mettre en ligne) */
+(() => {
+  const Vraie = Date;
+  const h = decodeURIComponent(location.hash.slice(1));
+  const decalage = h ? Vraie.parse(h + '+01:00') - Vraie.now() : 0;
+  window.Date = class extends Vraie {
+    constructor(...a) { if (a.length) super(...a); else super(Vraie.now() + decalage); }
+    static now() { return Vraie.now() + decalage; }
+  };
+})();
+</script>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; media-src * blob: data:; connect-src * blob: data:; worker-src * blob:;">
+<title>HIT CHANSON TV</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HIT CHANSON TV">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Oswald:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="apple-touch-icon" href="https://storage.e.jimdo.com/cdn-cgi/image/quality=85%2Cfit=scale-down%2Cformat=auto%2Ctrim=0;0;0;0%2Cwidth=800%2Cheight=793/image/556444018/8511d95b-5fe3-431d-ac4a-d7434f23b641.jpg">
+<link rel="icon" type="image/jpg" href="https://storage.e.jimdo.com/cdn-cgi/image/quality=85%2Cfit=scale-down%2Cformat=auto%2Ctrim=0;0;0;0%2Cwidth=800%2Cheight=793/image/556444018/8511d95b-5fe3-431d-ac4a-d7434f23b641.jpg">
+<style>
+/* ── ÉCHELLE GLOBALE DE L'INTERFACE (logo, lower third, horloge) ──
+   1.25 = équivalent du zoom navigateur à 125 %. Change cette valeur pour ajuster. */
+:root { }
+* { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: 'Oswald', Arial, sans-serif; }
+
+/* ── PLAYER — remplit le tvFrame en 16/9 ── */
+/* .pv = toutes les vidéos (active + clips préchargés cachés) */
+.pv {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  background: #000; object-fit: contain;
+  opacity: 0; pointer-events: none;
+}
+.pv.pv-active { opacity: 1; pointer-events: auto; }
+
+/* ── TVFRAME — zone 16/9 centrée pour les overlays ── */
+#tvFrame {
+  --u: calc(min(100vw, 100vh * 16 / 9) / 2080);   /* 1 px de la photo 2080×1170 */
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  z-index: 10;
+  pointer-events: none;
+}
+
+/* ── CONTROLS ── */
+#controls {
+  position: absolute;
+  left: 20px;
+  top: max(20px, env(safe-area-inset-top));
+  display: flex; gap: 10px; z-index: 20;
+  transition: opacity 0.4s ease;
+  pointer-events: all;
+}
+body.controls-hidden #controls { opacity: 0; pointer-events: none; }
+
+button {
+  background: rgba(255,255,255,0.12); color: white;
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 6px; padding: 8px 12px; font-size: 15px;
+  cursor: pointer; -webkit-appearance: none; touch-action: manipulation;
+  font-family: 'Oswald', Arial, sans-serif;
+}
+
+/* ── SEARCH ── */
+#searchWrapper { position: relative; display: none; } /* pas de recherche sur une chaîne en direct */
+#searchInput {
+  background: rgba(0,0,0,0.6); color: white;
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 6px; padding: 6px 12px; font-size: 15px;
+  width: 220px; outline: none; -webkit-appearance: none;
+  font-family: 'Oswald', Arial, sans-serif;
+}
+#searchInput::placeholder { color: rgba(255,255,255,0.45); }
+#searchResults {
+  position: absolute; top: 110%; left: 0; width: 100%; max-height: 50vh;
+  overflow-y: auto; background: rgba(0,0,0,0.95);
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 6px; z-index: 100; display: none;
+  -webkit-overflow-scrolling: touch;
+}
+#searchResults div {
+  padding: 12px 14px; font-size: 14px; color: #fff; cursor: pointer;
+  border-bottom: 1px solid rgba(255,255,255,0.07);
+  touch-action: manipulation;
+  font-family: 'Oswald', Arial, sans-serif;
+}
+#searchResults div:active { background: rgba(255,45,45,0.35); }
+#searchResults div span { color: rgba(255,255,255,0.5); font-size: 12px; }
+
+/* ══════════════════════════════════════════════════════════════
+   MISE EN PAGE 16/9 — calée sur la photo de référence (2080 × 1170)
+   --u = 1 pixel de la photo, mis à l'échelle de l'écran (défini par JS aussi)
+══════════════════════════════════════════════════════════════ */
+
+/* HORLOGE : barre des secondes + 16 (grand) + 30 (petit, en exposant) */
+#parisTime {
+  position: absolute;
+  left: calc(167 * var(--u));
+  top: calc(87 * var(--u));
+  width: calc(129 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  z-index: 20;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+/* ── INTRO HORLOGE (lignes qui arrivent de la gauche) ── */
+#clockIntro {
+  position: absolute;
+  left: calc(167 * var(--u));
+  top: calc(87 * var(--u));
+  z-index: 21;
+  pointer-events: none;
+  display: none;
+}
+.ci-line {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: calc(3 * var(--u));
+  border-radius: 2px;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.ci-white { background-color: #ffffff; }
+.ci-red   { background-color: #c0191a; height: calc(4 * var(--u)); }
+
+#clockSecBar {
+  width: 100%;
+  height: calc(7 * var(--u));
+  background: rgba(255,255,255,0.3);
+  margin-bottom: calc(11.8 * var(--u));
+  overflow: hidden;
+}
+#clockSecFill {
+  height: 100%;
+  background: #fff;
+  transition: width 1s linear;
+}
+
+#clockDigits {
+  display: flex;
+  align-items: flex-start;
+  line-height: 1;
+}
+#clockHour {
+  font-family: 'Bebas Neue', Impact, sans-serif;
+  font-size: calc(97 * var(--u));
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0,0,0,0.9);
+  letter-spacing: calc(-2 * var(--u));
+  line-height: 1;
+}
+#clockMin {
+  font-family: 'Bebas Neue', Impact, sans-serif;
+  font-size: calc(61 * var(--u));
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0,0,0,0.9);
+  letter-spacing: 0;
+  line-height: 1;
+  margin-top: calc(2 * var(--u));
+  margin-left: calc(8 * var(--u));
+}
+
+/* LOGO (même place, même taille que sur la photo) */
+#logo {
+  position: absolute;
+  left: calc(168 * var(--u));
+  top: calc(852 * var(--u));
+  width: calc(202 * var(--u));
+  height: calc(206 * var(--u));
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  opacity: 0.95;
+  z-index: 20;
+  pointer-events: none;
+}
+
+/* IMAGE « SPÉCIALE » : même place que « SPÉCIALE INDOCHINE » sur la photo, visible seulement pendant les titres de Michael Jackson */
+#promoMJ {
+  position: absolute;
+  left: calc(1712 * var(--u));
+  top: calc(52 * var(--u));
+  width: calc(262 * var(--u));
+  height: calc(200 * var(--u));
+  object-fit: contain;
+  object-position: top center;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+body.mode-mj #promoMJ { opacity: 1; }
+
+/* JINGLE : aucun habillage à l'écran (ni logo, ni heure, ni lower third, ni image) */
+body.mode-jingle #logo,
+body.mode-jingle #parisTime,
+body.mode-jingle #clockIntro,
+body.mode-jingle #lowerThird,
+body.mode-jingle #promoMJ { display: none !important; }
+
+/* ══════════════════════════════════════
+   LOWER THIRD
+══════════════════════════════════════ */
+
+#lowerThird {
+  --red-h: calc(80 * var(--u));
+  --white-h: calc(50 * var(--u));
+  position: absolute;
+  left: calc(446 * var(--u));
+  top: calc(880 * var(--u));
+  width: calc(1569 * var(--u));
+  height: calc(135 * var(--u));
+  z-index: 15;
+  pointer-events: none;
+  display: none;
+}
+
+.line {
+  position: absolute;
+  height: calc(3 * var(--u));
+  transform-origin: left;
+  transform: scaleX(0);
+  z-index: 1;
+}
+
+/* LIGNES ANIMÉES */
+
+.l-1 {
+  top: calc(30.5 * var(--u));
+  left: 0;
+  width: calc(1569 * var(--u));
+  background: #fff;
+}
+.l-1.lt-enter {
+  animation: lineDraw .45s cubic-bezier(.16, 1, .3, 1) forwards .22s,
+  scanMove 1.8s ease-in-out .7s infinite alternate;
+}
+
+.l-2 {
+  top: calc(47.5 * var(--u));
+  left: calc(8 * var(--u));
+  width: calc(1273 * var(--u));
+  background: #fff;
+}
+.l-2.lt-enter {
+  animation: lineDraw .45s cubic-bezier(.16, 1, .3, 1) forwards .32s,
+  scanMoveInverse 1.5s ease-in-out .8s infinite alternate;
+}
+
+.l-3 {
+  top: calc(64 * var(--u));
+  left: 0;
+  width: calc(1361 * var(--u));
+  height: calc(4 * var(--u));
+  background: #c0191a;
+}
+.l-3.lt-enter {
+  animation: lineDraw .35s cubic-bezier(.16, 1, .3, 1) forwards .03s,
+  scanMove 1.2s ease-in-out .9s infinite alternate;
+}
+
+.l-4 {
+  top: calc(81.5 * var(--u));
+  left: calc(16 * var(--u));
+  width: calc(1206 * var(--u));
+  background: #fff;
+}
+.l-4.lt-enter {
+  animation: lineDraw .45s cubic-bezier(.16, 1, .3, 1) forwards .40s,
+  scanMoveInverse 2s ease-in-out 1s infinite alternate;
+}
+
+.l-5a {
+  top: calc(99.5 * var(--u));
+  left: calc(-124 * var(--u));
+  width: calc(124 * var(--u));
+  background: #fff;
+  transform-origin: right;
+}
+.l-5a.lt-enter {
+  animation: lineDraw .4s cubic-bezier(.16, 1, .3, 1) forwards .18s;
+}
+
+.l-5 {
+  top: calc(99.5 * var(--u));
+  left: 0;
+  width: calc(1197 * var(--u));
+  background: #fff;
+}
+.l-5.lt-enter {
+  animation: lineDraw .4s cubic-bezier(.16, 1, .3, 1) forwards .18s;
+}
+.l-5.lt-moving {
+  animation: lineDraw .4s cubic-bezier(.16, 1, .3, 1) forwards .18s,
+  scanMove 1.6s ease-in-out 0s infinite alternate;
+}
+
+.l-6 {
+  top: calc(116.5 * var(--u));
+  left: calc(16 * var(--u));
+  width: calc(1406 * var(--u));
+  background: #fff;
+}
+.l-6.lt-enter {
+  animation: lineDraw .45s cubic-bezier(.16, 1, .3, 1) forwards .44s,
+  scanMoveInverse 2.2s ease-in-out 1.2s infinite alternate;
+}
+
+/* BLOC ROUGE - ARTISTE */
+
+.center-band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: auto;
+  height: var(--red-h);
+  display: flex;
+  align-items: center;
+  z-index: 2;
+}
+
+.red-block {
+  position: relative;
+  background: #c0191a;
+  height: 100%;
+  padding: 0 calc(20 * var(--u)) 0 calc(17 * var(--u));
+  display: flex;
+  align-items: center;
+  opacity: 0;
+}
+
+.red-block.lt-enter {
+  animation: showInstant .01s linear .50s forwards;
+}
+
+.red-block.lt-exit {
+  opacity: 1;
+  animation: lineClose .4s cubic-bezier(.77, 0, .175, 1) forwards;
+}
+
+/* Rideau blanc qui couvre puis découvre le bloc rouge */
+.red-wipe {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  transform: scaleX(0);
+  transform-origin: left;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.red-wipe.lt-enter {
+  animation:
+    wipeExpand .10s cubic-bezier(.2, 0, .2, 1) .40s forwards,
+    wipeRetract .42s cubic-bezier(.25, 1, .4, 1) .50s forwards;
+}
+
+.artist-text {
+  color: #fff;
+  font-family: 'Bebas Neue', Impact, sans-serif;
+  font-size: calc(64 * var(--u));
+  font-weight: 400;
+  letter-spacing: calc(1.5 * var(--u));
+  line-height: 1;
+  padding-top: calc(3 * var(--u));
+  -webkit-text-stroke: calc(.8 * var(--u)) #fff;
+  white-space: nowrap;
+}
+
+/* BLOC BLANC - INFORMATIONS */
+
+.sub-text-area {
+  position: absolute;
+  top: var(--red-h);
+  left: 0;
+  height: var(--white-h);
+  background: transparent;
+  overflow: hidden;
+  z-index: 2;
+  width: 0;
+  opacity: 0;
+}
+
+.sub-text-area.lt-enter {
+  animation: showInstant .01s linear .80s forwards;
+}
+
+.sub-text-area.lt-ready {
+  opacity: 1;
+  transition: opacity .3s ease;
+}
+
+.sub-text-area.lt-exit {
+  opacity: 1 !important;
+  animation: lineClose .4s cubic-bezier(.77, 0, .175, 1) forwards !important;
+}
+
+/* Rideau noir qui couvre puis découvre le bloc blanc */
+.white-wipe {
+  position: absolute;
+  top: var(--red-h);
+  left: 0;
+  height: var(--white-h);
+  background: #000;
+  transform: scaleX(0);
+  transform-origin: left;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.white-wipe.lt-enter {
+  animation:
+    wipeExpand .16s cubic-bezier(.2, 0, .2, 1) .64s forwards,
+    wipeRetract .24s cubic-bezier(.25, 1, .4, 1) .80s forwards;
+}
+
+.rolling-wrapper {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: auto;
+  display: flex;
+  flex-direction: column;
+  transition: transform .45s cubic-bezier(0.25, 0.8, 0.25, 1);
+  transform: translateY(0);
+}
+
+.text-item {
+  height: var(--white-h);
+  display: inline-flex;
+  align-items: center;
+  padding: calc(2 * var(--u)) calc(9 * var(--u)) 0;
+  background: #fff;
+  color: #1c1c1c;
+  font-family: 'Bebas Neue', Impact, sans-serif;
+  font-size: calc(36 * var(--u));
+  line-height: 1;
+  letter-spacing: calc(1.2 * var(--u));
+  -webkit-text-stroke: calc(.5 * var(--u)) #1c1c1c;
+  white-space: nowrap;
+  width: max-content;
+  overflow: hidden;
+}
+
+.text-item .ti {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ANIMATIONS */
+
+@keyframes lineDraw {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes lineClose {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@keyframes showInstant {
+  to { opacity: 1; }
+}
+
+@keyframes wipeExpand {
+  0% {
+    transform-origin: left;
+    transform: scaleX(0);
+  }
+  100% {
+    transform-origin: left;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes wipeRetract {
+  0% {
+    transform-origin: right;
+    transform: scaleX(1);
+  }
+  100% {
+    transform-origin: right;
+    transform: scaleX(0);
+  }
+}
+
+@keyframes scanMove {
+  0% { transform: scaleX(1) translateX(0); }
+  100% { transform: scaleX(1) translateX(calc(15 * var(--u))); }
+}
+
+@keyframes scanMoveInverse {
+  0% { transform: scaleX(1) translateX(calc(12 * var(--u))); }
+  100% { transform: scaleX(1) translateX(calc(-8 * var(--u))); }
+}
+
+/* ══ SORTIE = ENTRÉE À L'ENVERS ══ */
+.line.lt-out { animation: lineUndraw .35s cubic-bezier(.7,0,.84,0) both; }
+.l-3.lt-out  { animation-delay: .66s; }
+.l-5.lt-out, .l-5a.lt-out { animation-duration: .4s; animation-delay: .46s; }
+.l-1.lt-out  { animation-duration: .45s; animation-delay: .37s; }
+.l-2.lt-out  { animation-duration: .45s; animation-delay: .27s; }
+.l-4.lt-out  { animation-duration: .45s; animation-delay: .19s; }
+.l-6.lt-out  { animation-duration: .45s; animation-delay: .15s; }
+
+.red-block.lt-out { opacity: 1; animation: holdThenHide .54s linear forwards; }
+.red-wipe.lt-out {
+  animation:
+    wipeCoverR .42s cubic-bezier(.6,0,.75,0) .12s forwards,
+    wipeUncoverL .10s cubic-bezier(.8,0,.8,1) .54s forwards;
+}
+.sub-text-area.lt-out { opacity: 1; transition: none; animation: holdThenHide .24s linear forwards; }
+.white-wipe.lt-out {
+  animation:
+    wipeCoverR .24s cubic-bezier(.6,0,.75,0) 0s forwards,
+    wipeUncoverL .16s cubic-bezier(.8,0,.8,1) .24s forwards;
+}
+
+@keyframes lineUndraw { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes holdThenHide { 0%, 99.9% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes wipeCoverR   { from { transform-origin: right; transform: scaleX(0); } to { transform-origin: right; transform: scaleX(1); } }
+@keyframes wipeUncoverL { from { transform-origin: left; transform: scaleX(1); } to { transform-origin: left; transform: scaleX(0); } }
+
+/* ── SPLASH ── */
+#splash {
+  position: fixed; inset: 0; background: #000; z-index: 9999;
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 30px;
+}
+#splash img { width: clamp(100px, 25vw, 200px); opacity: 0.95; border-radius: 24px; }
+#splashBtn {
+  background: #ff2d2d; color: #fff; border: none; border-radius: 14px;
+  padding: clamp(12px,2vh,18px) clamp(28px,5vw,52px);
+  font-size: clamp(16px, 3vw, 22px); font-weight: 800; cursor: pointer;
+  letter-spacing: 2px; box-shadow: 0 6px 24px rgba(255,45,45,0.4);
+  font-family: 'Bebas Neue', Impact, sans-serif;
+}
+</style>
+</head>
+<body>
+
+<div id="splash">
+  <img src="https://storage.e.jimdo.com/cdn-cgi/image/quality=85%2Cfit=scale-down%2Cformat=auto%2Ctrim=19;0;18;0%2Cwidth=1024%2Cheight=1024/image/555720103/30b0e1dd-4b93-4d59-aeb1-eae8651c5156.png" alt="Logo" />
+  <button id="splashBtn">&#9654; REGARDER</button>
+</div>
+
+
+<div id="tvFrame">
+<div id="controls">
+  <button id="fullscreenBtn">&#9638; Plein &#233;cran</button>
+  <div id="searchWrapper">
+    <input type="text" id="searchInput" placeholder="&#128269; Rechercher un titre..." autocomplete="off" />
+    <div id="searchResults"></div>
+  </div>
+</div>
+
+<div id="clockIntro">
+  <div class="ci-line ci-white"></div>
+  <div class="ci-line ci-white"></div>
+  <div class="ci-line ci-red"></div>
+  <div class="ci-line ci-white"></div>
+  <div class="ci-line ci-white"></div>
+  <div class="ci-line ci-white"></div>
+</div>
+<div id="parisTime">
+  <div id="clockSecBar"><div id="clockSecFill" style="width:0%"></div></div>
+  <div id="clockDigits">
+    <span id="clockHour">--</span>
+    <span id="clockMin">--</span>
+  </div>
+</div>
+<div id="logo"></div>
+<img id="promoMJ" src="https://files.catbox.moe/39g6qr.PNG" alt="">
+
+<div id="lowerThird" aria-live="polite" role="status">
+
+  <div class="line l-1"></div>
+  <div class="line l-2"></div>
+  <div class="line l-3"></div>
+  <div class="line l-4"></div>
+  <div class="line l-5a"></div>
+  <div class="line l-5"></div>
+  <div class="line l-6"></div>
+
+  <!-- BLOC ROUGE -->
+  <div class="center-band">
+    <div class="red-block" id="ltRedBlock">
+      <div class="artist-text" id="ltArtistText">
+        ARTISTE
+      </div>
+      <div class="red-wipe" id="ltRedWipe"></div>
+    </div>
+  </div>
+
+  <!-- RIDEAU NOIR + BLOC BLANC -->
+  <div class="white-wipe" id="ltWhiteWipe"></div>
+
+  <div class="sub-text-area" id="whiteBlock">
+    <div class="rolling-wrapper" id="textRoller">
+
+      <div class="text-item" id="ltItem3">
+        <span class="ti">TITRE</span>
+      </div>
+
+      <div class="text-item" id="ltItem2">
+        <span class="ti">LABEL · ANNÉE</span>
+      </div>
+
+      <div class="text-item" id="ltItem1">
+        <span class="ti">COMPOSITEURS</span>
+      </div>
+
+      <div class="text-item" id="ltItem0">
+        <span class="ti">TITRE</span>
+      </div>
+
+    </div>
+  </div>
+</div><!-- /#lowerThird -->
+</div><!-- /#tvFrame -->
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+<script>
+const SHOW_AFTER    = 15;
+const BEFORE_END    = 36;
+const SHOW_DURATION = 10;
+
+const LOGO_URL = "https://storage.e.jimdo.com/cdn-cgi/image/quality=85%2Cfit=scale-down%2Cformat=auto%2Ctrim=19;0;18;0%2Cwidth=1024%2Cheight=1024/image/555720103/30b0e1dd-4b93-4d59-aeb1-eae8651c5156.png";
+document.getElementById('logo').style.backgroundImage = `url(${LOGO_URL})`;
+
+/* ── INTRO HORLOGE : dimensionnement des lignes sur la taille réelle de l'horloge ── */
+function syncClockIntroSize() {
+  const clock = document.getElementById('parisTime');
+  const intro = document.getElementById('clockIntro');
+  const rect = { width: clock.offsetWidth, height: clock.offsetHeight }; // offset* ignore la transform scale
+  intro.style.width = rect.width + 'px';
+  intro.style.height = rect.height + 'px';
+  const lines = intro.querySelectorAll('.ci-line');
+  const step = rect.height / (lines.length + 1);
+  lines.forEach((el, i) => {
+    el.style.top = (step * (i + 1)) + 'px';
+  });
+}
+
+/* ── INTRO HORLOGE : animation des lignes qui arrivent de la gauche, puis apparition de l'horloge ── */
+let clockIntroTimer1 = null;
+let clockIntroTimer2 = null;
+function triggerClockIntro() {
+  clearTimeout(clockIntroTimer1);
+  clearTimeout(clockIntroTimer2);
+
+  const clockBox = document.getElementById('parisTime');
+  const intro = document.getElementById('clockIntro');
+  const lines = intro.querySelectorAll('.ci-line');
+
+  syncClockIntroSize();
+
+  // Horloge cachée pendant l'arrivée des lignes
+  clockBox.style.transition = 'none';
+  clockBox.style.opacity = '0';
+  void clockBox.offsetWidth;
+  clockBox.style.transition = 'opacity 0.4s ease';
+
+  // Réinitialiser puis lancer les lignes
+  intro.style.transition = 'none';
+  intro.style.opacity = '1';
+  intro.style.display = 'block';
+  lines.forEach((el) => {
+    el.style.animation = 'none';
+    el.style.transform = 'scaleX(0)';
+  });
+  void intro.offsetWidth;
+  lines.forEach((el, i) => {
+    el.style.animation = `lineDraw 0.5s ease forwards ${i * 0.1}s`;
+  });
+
+  const totalDuration = lines.length * 0.1 + 0.5; // durée totale de l'arrivée des lignes
+
+  clockIntroTimer1 = setTimeout(() => {
+    // Les lignes sont arrivées : fondu vers l'horloge
+    intro.style.transition = 'opacity 0.3s ease';
+    intro.style.opacity = '0';
+    clockBox.style.opacity = '0.92';
+
+    clockIntroTimer2 = setTimeout(() => {
+      intro.style.display = 'none';
+      lines.forEach((el) => {
+        el.style.animation = 'none';
+        el.style.transform = 'scaleX(0)';
+      });
+    }, 350);
+  }, totalDuration * 1000);
+}
+/* ══════════════════════════════════════
+   PLAYLIST
+══════════════════════════════════════ */
+const playlistSource = [
+ {"url": "https://files.catbox.moe/soyq75.mp4", "titre": "Why", "artiste": "3T Feat. Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Kenneth Edmonds", "annee": 1995},
+ {"url": "https://files.catbox.moe/b9dwz2.mp4", "titre": "Take On Me", "artiste": "a-ha", "label": "Warner Warner Music France", "compositeurs": "Morten Harket, Magne Furuholmen, Pal Waaktaar-Savoy", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/v5vh6h.mp4", "titre": "Money Money Money", "artiste": "ABBA", "label": "Polar Universal Music", "compositeurs": "Benny Andersson, Bjorn Ulvaeus", "annee": 1976},
+ {"url": "https://files.catbox.moe/j6yjry.mp4", "titre": "Gimme! Gimme! Gimme! (A Man After Midnight)", "artiste": "ABBA", "label": "Polar Uiversal Music", "compositeurs": "Benny Andersson, Bjorn Ulvaeus", "annee": 1979},
+ {"url": "https://files.catbox.moe/k1o6c4.mp4", "titre": "Voulez-Vous", "artiste": "ABBA", "label": "Polar Universal Music", "compositeurs": "Bjorn Ulvaeus, Benny Andersson", "annee": 1979},
+ {"url": "https://files.catbox.moe/rw5psl.mp4", "titre": "The Winner Takes It All", "artiste": "ABBA", "label": "Polar Universal Music", "compositeurs": "Bjorn Ulvaeus, Benny Andersson", "annee": 1980},
+ {"url": "https://files.catbox.moe/ftg4qe.mp4", "titre": "All That She Wants", "artiste": "Ace Of Base", "label": "Barclay Universal Music", "compositeurs": "Jonas Berggren, Ulf Ekberg", "annee": 1993, "dezoom": true},
+ {"url": "https://files.catbox.moe/kddepz.mp4", "titre": "The Sign", "artiste": "Ace Of Base", "label": "Barclay Universal Music", "compositeurs": "Jonas Berggren, Ulf Ekberg", "annee": 1994, "dezoom": true},
+ {"url": "https://files.catbox.moe/59xb5o.mp4", "titre": "Moi... Lolita", "artiste": "Alizee", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 2000},
+ {"url": "https://files.catbox.moe/yj7hl3.mp4", "titre": "Forever Young", "artiste": "Alphaville", "label": "WEA Warner Music France", "compositeurs": "Bernhard Lloyd, Marian Gold, Frank Mertens", "annee": 1984},
+ {"url": "https://files.catbox.moe/xw6byk.mp4", "titre": "Back To Black", "artiste": "Amy Winehouse", "label": "A.Z. Universal Music", "compositeurs": "Amy Winehouse, Mark Ronson", "annee": 2006},
+ {"url": "https://files.catbox.moe/19t29g.mp4", "titre": "Rehab", "artiste": "Amy Winehouse", "label": "A.Z. Universal Music", "compositeurs": "Amy Winehouse", "annee": 2007, "dezoom": true},
+ {"url": "https://files.catbox.moe/iwfahn.mp4", "titre": "You Know I'M No Good (Version Courte)", "artiste": "Amy Winehouse", "label": "A.Z. Universal Music", "compositeurs": "Amy Winehouse", "annee": 2007, "dezoom": true},
+ {"url": "https://files.catbox.moe/u1sv60.mp4", "titre": "I'M Outta Love", "artiste": "Anastacia", "label": "EMI Sony Music", "compositeurs": "Anastacia, Louis Biancaniello, Sam Watters", "annee": 2000},   
+ {"url": "https://files.catbox.moe/gc9snm.mp4", "titre": "Barbie Girl", "artiste": "Aqua", "label": "Universal Universal Music", "compositeurs": "S.Rasted, C.Norreen, R.Dif, L.Nystrøm", "annee": 1997, "dezoom": true},
+ {"url": "https://files.catbox.moe/igr5q0.mp4", "titre": "One Last Time", "artiste": "Ariana Grande", "label": "Mercury Universal Music", "compositeurs": "D.Guetta, S.Kotecha, G.Tuinfort, R.Yacoub, C.Falk", "annee": 2015, "dezoom": true},
+ {"url": "https://files.catbox.moe/f5ex41.mp4", "titre": "Cruel Summer", "artiste": "Bananarama", "label": "London Barclay", "compositeurs": "S.Dallin, S.Fahey, K.Woodward, S.Jolley, T.Swain", "annee": 1983, "dezoom": true},
+ {"url": "https://files.catbox.moe/upcgc1.mp4", "titre": "Night Fever", "artiste": "Bee Gees", "label": "RSO Universal Music", "compositeurs": "Barry Gibb, Robin Gibb, Maurice Gibb", "annee": 1977},
+ {"url": "https://files.catbox.moe/j3fckp.mp4", "titre": "Stayin' Alive", "artiste": "Bee Gees", "label": "RSO Universal Music", "compositeurs": "Barry Gibb, Robin Gibb, Maurice Gibb", "annee": 1977},
+ {"url": "https://files.catbox.moe/l0g8rd.mp4", "titre": "Take My Breath Away", "artiste": "Berlin", "label": "SME France Sony Music", "compositeurs": "Giorgio Moroder, Tom Whitlock", "annee": 1986, "dezoom": true},
+ {"url": "https://files.catbox.moe/mo7ral.mp4", "titre": "Coup De Vieux", "artiste": "Bigflo & Oli Feat. Julien Dore", "label": "Polydor Universal Music", "compositeurs": "F.Ordonez, O.Ordonez, J.Dore, 20syl, C.Aznavour, C.Libes, D.Balan, C.Soper, J.Singer", "annee": 2022, "dezoom": true},
+ {"url": "https://files.catbox.moe/ei7bwp.mp4", "titre": "(I've Had) The Time Of My Life", "artiste": "Bill Medley & Jennifer Warnes", "label": "RCA Music Group Sony BMG", "compositeurs": "Franke Previte, Donald Markowitz, John DeNicola", "annee": 1992},
+ {"url": "https://files.catbox.moe/yfiv8r.mp4", "titre": "Eyes Without A Face", "artiste": "Billy Idol", "label": "Chrysalis Sony BMG", "compositeurs": "Billy Idol, Steve Stevens", "annee": 1984},
+ {"url": "https://files.catbox.moe/jpdxbo.mp4", "titre": "Caribbean Queen (No More Love On The Run)", "artiste": "Billy Ocean", "label": "Jivepic Sony BMG", "compositeurs": "Billy Ocean, Keith Diamond", "annee": 1984},
+ {"url": "https://files.catbox.moe/k9rg2q.mp4", "titre": "Wonderful Life", "artiste": "Black", "label": "One Records / Polydor Universal Music", "compositeurs": "Colin Vearncombe", "annee": 1987},
+ {"url": "https://files.catbox.moe/nu9gpm.mp4", "titre": "Heart Of Glass", "artiste": "Blondie", "label": "One Records / Polydor Universal Music", "compositeurs": "Debbie Harry, Chris Stein", "annee": 1979},
+ {"url": "https://files.catbox.moe/pdfovw.mp4", "titre": "Love Generation", "artiste": "Bob Sinclar", "label": "Barclay Universal Music", "compositeurs": "C.le Friant, G.Pine, JG Schreiner, A.Wisniak", "annee": 2005},
+ {"url": "https://files.catbox.moe/uh2reg.mp4", "titre": "Daddy Cool", "artiste": "Boney M.", "label": "Hansa Sony Music", "compositeurs": "Frank Farian, George Reyam", "annee": 1976},
+ {"url": "https://files.catbox.moe/zfisxy.mp4", "titre": "Total Eclipse Of The Heart (Turn Around)", "artiste": "Bonnie Tyler", "label": "SME France Sony Music", "compositeurs": "Jim Steinman", "annee": 1982, "dezoom": true},
+ {"url": "https://files.catbox.moe/u68srt.mp4", "titre": "I Wanna Go", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "Max Martin, Savan Kotecha, Shellback", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/7jhqon.mp4", "titre": "(You Drive Me) Crazy", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "M.Martin, J.Elofsson, P.Magnusson, D.Kreuger", "annee": 1999},
+ {"url": "https://files.catbox.moe/2l0nhq.mp4", "titre": "Overprotected", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "Max Martin, Rami Yacoub", "annee": 2002, "dezoom": true},
+ {"url": "https://files.catbox.moe/f3x2td.mp4", "titre": "Oops ! I Did It Again", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "Max Martin, Rami Yacoub", "annee": 2000},
+ {"url": "https://files.catbox.moe/6h29ls.mp4", "titre": "If U Seek Amy", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "S.Kotecha, A.Kronlund, M.Martin, Shellback", "annee": 2009},
+ {"url": "https://files.catbox.moe/as2kua.mp4", "titre": "Lucky", "artiste": "Britney Spears", "label": "Sony Music Sony BMG", "compositeurs": "Max Martin, Rami Yacoub, Alexander Kronlund", "annee": 2001},
+ {"url": "https://files.catbox.moe/t1ubvc.mp4", "titre": "Stronger", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "Max Martin, Rami", "annee": 2000},
+ {"url": "https://files.catbox.moe/2p8czz.mp4", "titre": "Gimme More", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "Marcella Araica", "annee": 2007},
+ {"url": "https://files.catbox.moe/tkfdi6.mp4", "titre": "Baby One More Time", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "Max Martin", "annee": 1999},
+ {"url": "https://files.catbox.moe/dry1ly.mp4", "titre": "Toxic", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "C.Dennis, H.Jonback, C.Karlsson, P.Winnberg", "annee": 2004},
+ {"url": "https://files.catbox.moe/jicezv.mp4", "titre": "Womanizer", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "Nikesha Briscoe, Rafael Akinyemi", "annee": 2008},
+ {"url": "https://files.catbox.moe/rm3jac.mp4", "titre": "Till The World Ends", "artiste": "Britney Spears", "label": "Jivepic Sony BMG", "compositeurs": "L.Gottwald, A.Kronlund, M.Martin, K.Sebert", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/c81ndm.mp4", "titre": "Work B**ch", "artiste": "Britney Spears", "label": "RCA Contemporary Sony BMG", "compositeurs": "Britney Spears", "annee": 2013},
+ {"url": "https://files.catbox.moe/qk76h2.mp4", "titre": "Everytime", "artiste": "Britney Spears", "label": "Jive Sony BMG", "compositeurs": "Britney Spears, Annette Stamatelatos", "annee": 2004},
+ {"url": "https://files.catbox.moe/qdb85r.mp4", "titre": "Smalltown Boy", "artiste": "Bronski Beat", "label": "London Barclay", "compositeurs": "Jimmy Somerville, Steve Bronski, Larry Steinbachek", "annee": 1984},
+ {"url": "https://files.catbox.moe/urqwsv.mp4", "titre": "The Lazy Song", "artiste": "Bruno Mars", "label": "WEA Warner Music France", "compositeurs": "Bruno Mars, Philip Lawrence, Ari Levine", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/uywphy.mp4", "titre": "Locked Out Of Heaven", "artiste": "Bruno Mars", "label": "WEA Sony BMG", "compositeurs": "Philip Lawrence, Ari Levine", "annee": 2012},
+ {"url": "https://files.catbox.moe/n56lm2.mp4", "titre": "When I Was Your Man", "artiste": "Bruno Mars", "label": "WEA Warner Music France", "compositeurs": "Philip Lawrence, Ari Levine, Andrew Wyatt", "annee": 2013},
+ {"url": "https://files.catbox.moe/ioktcn.mp4", "titre": "Treasure", "artiste": "Bruno Mars", "label": "WEA Warner Music France", "compositeurs": "Philip Lawrence, Ari Levine, Phredley Brown", "annee": 2013, "dezoom": true},
+ {"url": "https://files.catbox.moe/j00vcj.mp4", "titre": "24K Magic", "artiste": "Bruno Mars", "label": "WEA Warner Music France", "compositeurs": "Bruno Mars, Christopher Brody Brown, Philip Lawrence", "annee": 2016, "dezoom": true},
+ {"url": "https://files.catbox.moe/02st9t.mp4", "titre": "I Just Might", "artiste": "Bruno Mars", "label": "WEA Warner Music France", "compositeurs": "B.Mars, D.Emile II, P.Lawrence, B.Brown", "annee": 2026},
+ {"url": "https://files.catbox.moe/mn8jya.mp4", "titre": "Leave The Door Open", "artiste": "Bruno Mars & Anderson Paak", "label": "WEA Warner Music France", "compositeurs": "B.Mars, B.Anderson, D.Emile II, C.Brown", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/mkqmqo.mp4", "titre": "En Apesanteur", "artiste": "Calogero", "label": "Rapas Mercury Universal Music", "compositeurs": "Alana Filippi, Calogero, Gioacchino Maurici", "annee": 2002},
+ {"url": "https://files.catbox.moe/hu56uf.mp4", "titre": "Le Portrait", "artiste": "Calogero", "label": "Polydor Universal Music", "compositeurs": "Calogero, Gioacchino Maurici, Paul Ecole", "annee": 2014},
+ {"url": "https://files.catbox.moe/adauii.mp4", "titre": "Un Jour Au Mauvais Endroit", "artiste": "Calogero", "label": "Polydor Universal Music", "compositeurs": "Marie Bastide, Calogero", "annee": 2014},
+ {"url": "https://files.catbox.moe/whdi97.mp4", "titre": "Les Feux D'artifice", "artiste": "Calogero", "label": "Polydor Universal Music", "compositeurs": "Calogero, Gioacchino Maurici", "annee": 2014},
+ {"url": "https://files.catbox.moe/01zirt.mp4", "titre": "Je Joue De La Musique", "artiste": "Calogero", "label": "Polydor Universal Music", "compositeurs": "Calogero, Marie Bastide", "annee": 2017},
+ {"url": "https://files.catbox.moe/awhwbs.mp4", "titre": "Fondamental", "artiste": "Calogero", "label": "Polydor Universal Music", "compositeurs": "Calogero, Gioacchino Maurici, Paul Ecole", "annee": 2017},
+ {"url": "https://files.catbox.moe/fgcqa9.mp4", "titre": "1987", "artiste": "Calogero", "label": "Polydor Universal Music", "compositeurs": "Calogero, Paul Ecole", "annee": 2018},
+ {"url": "https://files.catbox.moe/sjxjhs.mp4", "titre": "Voler De Nuit", "artiste": "Calogero", "label": "Polydor Universal Music", "compositeurs": "Calogero, Paul Ecole", "annee": 2018},
+ {"url": "https://files.catbox.moe/1na40v.mp4", "titre": "Feels", "artiste": "Calvin Harris Feat. Pharrell Williams, Katy Perry & Big Sean", "label": "Jivepic Sony Music", "compositeurs": "C.Harris, P.Williams, K.Perry, B.Sean, B.Hazzard", "annee": 2017, "dezoom": true},
+ {"url": "https://files.catbox.moe/ik3swd.mp4", "titre": "One Kiss", "artiste": "Calvin Harris Feat. Dua Lipa", "label": "Jivepic Sony Music", "compositeurs": "Adam Wiles, Dua Lipa, Jessie Reyez", "annee": 2018, "dezoom": true},
+ {"url": "https://files.catbox.moe/e7e5kl.mp4", "titre": "Giant", "artiste": "Calvin Harris Feat. Rag'n' Bone Man", "label": "RCA Group Sony Music", "compositeurs": "A.Wiles, R.Graham, J.Hartman, T.Miller", "annee": 2019, "dezoom": true},
+ {"url": "https://files.catbox.moe/2p1q75.mp4", "titre": "On Ne Change Pas", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Jean Jacques Goldman", "annee": 1999},
+ {"url": "https://files.catbox.moe/bbiica.mp4", "titre": "Beauty And The Beast", "artiste": "Celine Dion", "label": "Walt Disney Sony BMG", "compositeurs": "Howard Ashman, Alan Menken", "annee": 1991},
+ {"url": "https://files.catbox.moe/nx6ykq.mp4", "titre": "S'Il Suffisait D'Aimer", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Jean Jacques Goldman", "annee": 1998},
+ {"url": "https://files.catbox.moe/25uvgc.mp4", "titre": "The Power Of Love", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "G.Mende, C.DeRouge, J.Rush, M.Applegate", "annee": 1995},
+ {"url": "https://files.catbox.moe/5b4v5k.mp4", "titre": "Je Sais Pas", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Jean-Jacques Goldman, J.Kapler", "annee": 1995},
+ {"url": "https://files.catbox.moe/xkauz3.mp4", "titre": "Pour Que Tu M'Aimes Encore", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Jean-Jacques Goldman", "annee": 1995},
+ {"url": "https://files.catbox.moe/7qujea.mp4", "titre": "All By Myself", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Eric Carmen, Serguei Rachmaninov", "annee": 2010},
+ {"url": "https://files.catbox.moe/oufaew.mp4", "titre": "It's All Coming Back To Me Now", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Jim Steinman", "annee": 1998},
+ {"url": "https://files.catbox.moe/jgjzk9.mp4", "titre": "My Heart Will Go On", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "James Horner, Will Jennings", "annee": 1998},
+ {"url": "https://files.catbox.moe/y3ef5n.mp4", "titre": "I'm Alive", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Kristian Lundin, Andreas Carlsson", "annee": 2002},
+ {"url": "https://files.catbox.moe/nvv9jw.mp4", "titre": "Encore Un Soir", "artiste": "Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Jean-Jacques Goldman", "annee": 2016},
+ {"url": "https://files.catbox.moe/726x60.mp4", "titre": "I Feel For You", "artiste": "Chaka Khan", "label": "WEA Warner Music France", "compositeurs": "Prince", "annee": 1984},
+ {"url": "https://files.catbox.moe/84xr1a.mp4", "titre": "Believe", "artiste": "Cher", "label": "WEA Warner Music France", "compositeurs": "B.Higgins, S.McLennan, P.Barry, S.Torch, M.Gray, T.Powell", "annee": 1998},
+ {"url": "https://files.catbox.moe/k8rqcm.mp4", "titre": "Wicked Game", "artiste": "Chris Isaak", "label": "Reprise Warner Music France", "compositeurs": "Chris Isaak", "annee": 1990},
+ {"url": "https://files.catbox.moe/ux8ae3.mp4", "titre": "Double Je", "artiste": "Christophe Willem", "label": "Vogue Sony BMG", "compositeurs": "Zazie, Jean-Pierre Pilot, Olivier Schultheis", "annee": 2007},
+ {"url": "https://files.catbox.moe/115lcc.mp4", "titre": "PS Je T'aime", "artiste": "Christophe Willem", "label": "RCA Music Group Sony BMG", "compositeurs": "Slimane, Meir Salah, Yaacov Salah", "annee": 2022},
+ {"url": "https://files.catbox.moe/dh4nai.mp4", "titre": "La Grenade", "artiste": "Clara Luciani", "label": "Initial Artist Services Universal Music", "compositeurs": "Clara Luciani, Ambroise Willaume", "annee": 2017},
+ {"url": "https://files.catbox.moe/em9tal.mp4", "titre": "Respire Encore", "artiste": "Clara Luciani", "label": "Romance Musique Universal Music", "compositeurs": "Clara Luciani, Sage", "annee": 2021},
+ {"url": "https://files.catbox.moe/lzhyem.mp4", "titre": "Nue", "artiste": "Clara Luciani", "label": "Initial Artist Services Universal Music", "compositeurs": "Clara Luciani, Remi Lacroix, Sage", "annee": 2019},
+ {"url": "https://files.catbox.moe/5qyha5.mp4", "titre": "Pour Un Infidele", "artiste": "Coeur De Pirate Feat. Julien Dore", "label": "Barclay Universal Music", "compositeurs": "Beatrice Martin", "annee": 2009, "dezoom": true},
+ {"url": "https://files.catbox.moe/lklf7g.mp4", "titre": "Feelslikeimfallinginlove", "artiste": "Coldplay", "label": "WEA Warner Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin, A.Martin, M.Martin, J.Hopkins, T.Rutili, O.Holter", "annee": 2024},
+ {"url": "https://files.catbox.moe/3j145z.mp4", "titre": "Paradise", "artiste": "Coldplay", "label": "EMI Music EMI Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin", "annee": 2011},
+ {"url": "https://files.catbox.moe/uqvmil.mp4", "titre": "Adventure Of A Lifetime", "artiste": "Coldplay", "label": "WEA Warner Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin, Stargate", "annee": 2021},
+ {"url": "https://files.catbox.moe/jur1mn.mp4", "titre": "My Universe", "artiste": "Coldplay X BTS", "label": "Parlophone Warner Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin, M.Martin, O.Holter, B.Rahko, RM, S.J-Hope", "annee": 2021},
+ {"url": "https://files.catbox.moe/8udfua.mp4", "titre": "Viva La Vida", "artiste": "Coldplay", "label": "Capitol EMI Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin", "annee": 2008},
+ {"url": "https://files.catbox.moe/h3exaj.mp4", "titre": "Clocks", "artiste": "Coldplay", "label": "Capitol EMI Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin", "annee": 2003},
+ {"url": "https://files.catbox.moe/84kbdh.mp4", "titre": "A Sky Full Of Stars", "artiste": "Coldplay", "label": "WEA Warner Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin, T.Bergling", "annee": 2014, "dezoom": true},
+ {"url": "https://files.catbox.moe/nl1kk8.mp4", "titre": "Hymn For The Weekend", "artiste": "Coldplay Feat. Beyonce", "label": "WEA Warner Music France", "compositeurs": "G.Berryman, J.Buckland, W.Champion, C.Martin", "annee": 2016},
+ {"url": "https://files.catbox.moe/lh35v1.mp4", "titre": "Des Ricochets", "artiste": "Collectif Paris - Africa Pour L'Unicef", "label": "Warner In Prod Warner Music France", "compositeurs": "Various", "annee": 2011},
+ {"url": "https://files.catbox.moe/axx4or.mp4", "titre": "Gangsta's Paradise", "artiste": "Coolio Feat. L.V.", "label": "MCA Warner Music France", "compositeurs": "A.Ivey Jr, L.Sanders, D.Rasheed, S.Wonder", "annee": 1995},
+ {"url": "https://files.catbox.moe/l89e26.mp4", "titre": "The Rhythm Of The Night", "artiste": "Corona", "label": "Airplay Records Universal Music", "compositeurs": "Francesco Bontempi, Giorgio Spagna, Annerley Gordon", "annee": 1994},
+ {"url": "https://files.catbox.moe/m5dffx.mp4", "titre": "Boule De Flipper", "artiste": "Corynne Charby", "label": "Polydor Universal Music", "compositeurs": "Jean Michel Beriat, Christophe", "annee": 1986},
+ {"url": "https://files.catbox.moe/qlf33k.mp4", "titre": "Gypsy Woman (She's Homeless)", "artiste": "Crystal Waters", "label": "Mercury Universal Musical", "compositeurs": "Neal Conway, Crystal Waters", "annee": 1991},
+ {"url": "https://files.catbox.moe/d67yjx.mp4", "titre": "Karma Chameleon", "artiste": "Culture Club", "label": "Virgin EMI Music France", "compositeurs": "Culture Club", "annee": 1983, "dezoom": true},
+ {"url": "https://files.catbox.moe/pu39ow.mp4", "titre": "Do You Really To Hurt Me", "artiste": "Culture Club", "label": "Virgin EMI Music France", "compositeurs": "Culture Club", "annee": 1983, "dezoom": true},
+ {"url": "https://files.catbox.moe/63eloi.mp4", "titre": "Girls Just Want To Have Fun", "artiste": "Cyndi Lauper", "label": "Columbia Sony BMG", "compositeurs": "Robert Hazard", "annee": 1984},
+ {"url": "https://files.catbox.moe/osvifs.mp4", "titre": "One More Time", "artiste": "Daft Punk", "label": "Labels EMI Music France", "compositeurs": "Thomas Bangalter, Guy-Manuel de Homem-Christo, Romanthony", "annee": 2000},
+ {"url": "https://files.catbox.moe/k09q28.mp4", "titre": "Around The World", "artiste": "Daft Punk", "label": "Labels Virgin EMI Music France", "compositeurs": "Thomas Bangalter, Guy-Manuel de Homem-Christo", "annee": 1997},
+ {"url": "https://files.catbox.moe/tj4j7s.mp4", "titre": "Lose Yourself To Dance", "artiste": "Daft Punk", "label": "Columbia Sony BMG", "compositeurs": "T.Bangalter, G.de Homem-Christo, P.Williams, N.Rodgers", "annee": 2013, "dezoom": true},
+ {"url": "https://files.catbox.moe/u0yawc.mp4", "titre": "Get Lucky", "artiste": "Daft Punk Feat. Pharrell Williams & Nile Rodgers", "label": "Columbia Sony BMG", "compositeurs": "T.Bangalter, G.de Homem-Christo, P.Williams, N.Rodgers", "annee": 2013},
+ {"url": "https://files.catbox.moe/610zof.mp4", "titre": "Instant Crush", "artiste": "Daft Punk Feat. Julian Casablancas", "label": "Columbia Sony BMG", "compositeurs": "Thomad Bangalter, Guy Manuel de Homem-Christo, Julian Casablancas", "annee": 2013},
+ {"url": "https://files.catbox.moe/7u8c42.mp4", "titre": "Sauver L'Amour", "artiste": "Daniel Balavoine", "label": "Barclay Universal Music", "compositeurs": "Daniel Balavoine", "annee": 1986},
+ {"url": "https://files.catbox.moe/rjlw5z.mp4", "titre": "Maneater", "artiste": "Daryl Hall & John Oates", "label": "RCA Music Group Sony BMG", "compositeurs": "Daryl Hall, John Oates, Sara Allen", "annee": 1982},
+ {"url": "https://files.catbox.moe/vgqrye.mp4", "titre": "You Spin Me Round", "artiste": "Dead Or Alive", "label": "Sony Music Sony Music", "compositeurs": "Dead Or Alive", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/1o78dk.mp4", "titre": "Nuit De Folie", "artiste": "Debut de Soiree", "label": "Columbia Sony Music", "compositeurs": "William Picard, Claude Mainguy, Sauveur Pichot", "annee": 1988},
+ {"url": "https://files.catbox.moe/korx4a.mp4", "titre": "Just Can't Get Enough", "artiste": "Depeche Mode", "label": "Labels EMI Music France", "compositeurs": "Vince Clarke", "annee": 1981},
+ {"url": "https://files.catbox.moe/d5s14o.mp4", "titre": "Personal Jesus", "artiste": "Depeche Mode", "label": "Labels EMI Music France", "compositeurs": "Martin Gore", "annee": 1989},
+ {"url": "https://files.catbox.moe/1m11f9.mp4", "titre": "Enjoy The Silence", "artiste": "Depeche Mode", "label": "Labels EMI Music France", "compositeurs": "Martin Gore", "annee": 1990},
+ {"url": "https://files.catbox.moe/hv2pri.mp4", "titre": "Voyage Voyage", "artiste": "Desireless", "label": "Columbia Sony Music", "compositeurs": "Jean-Michel Rivat, Dominique Dubois", "annee": 1987, "dezoom": true},
+ {"url": "https://files.catbox.moe/6hk1yk.mp4", "titre": "Confessions Nocturnes", "artiste": "Diam's Feat. Vitaa", "label": "Capitol EMI Music France", "compositeurs": "Tefa, DJ Maître, Diam's, Elio, Vitaa", "annee": 2006},
+ {"url": "https://files.catbox.moe/1c3lrt.mp4", "titre": "Walk Of Life", "artiste": "Dire Straits", "label": "Vertigo Universal Music", "compositeurs": "Mark Knopfler", "annee": 1985},
+ {"url": "https://files.catbox.moe/75hy5t.mp4", "titre": "Money For Nothing", "artiste": "Dire Straits", "label": "Warner Warner Music France", "compositeurs": "Mark Knopfler, Sting", "annee": 1985},
+ {"url": "https://files.catbox.moe/ovbi1b.mp4", "titre": "Break My Heart", "artiste": "Dua Lipa", "label": "WEA Warner Music France", "compositeurs": "D.Lipa, A.Tamposi, A.Watt, S.Johnson, J.Johnson, M.Hutchence, A.Farriss", "annee": 2020},
+ {"url": "https://files.catbox.moe/rsyl58.mp4", "titre": "The Reflex", "artiste": "Duran Duran", "label": "EMI EMI", "compositeurs": "Duran Duran", "annee": 1984},
+ {"url": "https://files.catbox.moe/ug5czq.mp4", "titre": "Boogie Wonderland", "artiste": "Earth, Wind & Fire Feat. The Emotions", "label": "Columbia Sony Music", "compositeurs": "Allee Willis, Jon Lind", "annee": 1979},
+ {"url": "https://files.catbox.moe/0pbhfv.mp4", "titre": "Let's Groove", "artiste": "Earth, Wind & Fire", "label": "Columbia Sony Music", "compositeurs": "Maurice White, Wayne Vaughn", "annee": 1981, "dezoom": true},
+ {"url": "https://files.catbox.moe/psliie.mp4", "titre": "Shape Of You", "artiste": "Ed Sheeran", "label": "WEA Warner Music France", "compositeurs": "Ed Sheeran, Johnny McDaid, Steve Mac", "annee": 2017, "dezoom": true},
+ {"url": "https://files.catbox.moe/hl1jmc.mp4", "titre": "Sorry Seems To Be The Hardest Word", "artiste": "Elton John", "label": "One Records / Polydor Universal Music", "compositeurs": "Elton John, Bernie Taupin", "annee": 1976},
+ {"url": "https://files.catbox.moe/n2cb0g.mp4", "titre": "I'm Still Standing", "artiste": "Elton John", "label": "One Records / Polydor Universal Music", "compositeurs": "Elton John, Bernie Taupin", "annee": 1983},
+ {"url": "https://files.catbox.moe/wkzic6.mp4", "titre": "Sacrifice", "artiste": "Elton John", "label": "One Records / Polydor Universal Music", "compositeurs": "Elton John, Bernie Taupin", "annee": 1989},
+ {"url": "https://files.catbox.moe/rblrjv.mp4", "titre": "Can You Feel The Love Tonight", "artiste": "Elton John", "label": "One Records / Polydor Universal Music", "compositeurs": "Tim Rice, Elton John", "annee": 1994},
+ {"url": "https://files.catbox.moe/2dho5l.mp4", "titre": "Cold Heart", "artiste": "Elton John & Dua Lipa", "label": "Virgin Records Universal Music", "compositeurs": "E.John, B.Taupin, N.Littlemore, P.Mayes, S.Littlemore", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/hw1ns6.mp4", "titre": "Don't Go Breaking My Heart", "artiste": "Elton John Feat. Kiki Dee", "label": "One Records / Polydor Universal Music", "compositeurs": "Elton John, Bernie Taupin", "annee": 1976},
+ {"url": "https://files.catbox.moe/7zfg5q.mp4", "titre": "Piu Bella Cosa", "artiste": "Eros Ramazzotti", "label": "SME Italy Sony Music", "compositeurs": "Eros Ramazzotti, Claudio Guidetti, Adelio Cogliati", "annee": 1996},
+ {"url": "https://files.catbox.moe/nr6uom.mp4", "titre": "Cose Della Vita (Can't Stop Thinking Of You)", "artiste": "Eros Ramazzotti Feat. Tina Turner", "label": "SME Italy Sony Music", "compositeurs": "E.Ramazzotti, P.Cassano, T.Turner J.Ralston, A.Cogliati", "annee": 1997},
+ {"url": "https://files.catbox.moe/yv1u8t.mp4", "titre": "The Final Countdown", "artiste": "Europe", "label": "Epic Records Sony Music", "compositeurs": "Joey Tempest", "annee": 1986, "dezoom": true},
+ {"url": "https://files.catbox.moe/bkihor.mp4", "titre": "Sweet Dreams", "artiste": "Eurythmics", "label": "RCA Arista Sony BMG", "compositeurs": "Annie Lennox, Dave Stewart", "annee": 1983},
+ {"url": "https://files.catbox.moe/ru7trr.mp4", "titre": "I Want To Know What Love Is", "artiste": "Foreigner", "label": "Atlantic Warner Music France", "compositeurs": "Mick Jones, Lou Gramm", "annee": 1984},
+ {"url": "https://files.catbox.moe/6nbiqw.mp4", "titre": "Words", "artiste": "F.R. David", "label": "Carrere Warner Music France", "compositeurs": "F.R. David, Martin Kupersmith, Louis S. Yaguda", "annee": 1982},
+ {"url": "https://files.catbox.moe/35ry07.mp4", "titre": "Parle A Ma Main", "artiste": "Fatal Bazooka Feat. Yelle", "label": "UP Music Warner Music France", "compositeurs": "N.Brisson, D.Gauriaud, W.Geslin, J.Prette, M.Youn", "annee": 2007},
+ {"url": "https://files.catbox.moe/1bfyxy.mp4", "titre": "Fous Ta Cagoule", "artiste": "Fatal Bazooka", "label": "UP Music Warner Music France", "compositeurs": "N.Brisson, D.Gauriaud, W.Geslin, J.Prette, M.Youn, M.Balanca", "annee": 2006},
+ {"url": "https://files.catbox.moe/57o55j.mp4", "titre": "Mauvaise Foi Nocturne", "artiste": "Fatal Bazooka", "label": "UP Music Warner Music France", "compositeurs": "G.Baste, Vitaa, N.Brisson, D.Gauriaud, W.Geslin, J.Prette, M.Youn, Elio, Tefa, DJ Maitre", "annee": 2007},
+ {"url": "https://files.catbox.moe/l6zcgk.mp4", "titre": "Ella, Elle L'a", "artiste": "France Gall", "label": "P.V.P. Warner Music", "compositeurs": "Michel Berger", "annee": 1987, "dezoom": true},
+ {"url": "https://files.catbox.moe/jf6utq.mp4", "titre": "Encore Et Encore", "artiste": "Francis Cabrel", "label": "Columbia Sony Music", "compositeurs": "Francis Cabrel", "annee": 1990},
+ {"url": "https://files.catbox.moe/3k5t9i.mp4", "titre": "La Corrida", "artiste": "Francis Cabrel", "label": "Columbia Sony Music", "compositeurs": "Francis Cabrel", "annee": 1994},
+ {"url": "https://files.catbox.moe/lwslev.mp4", "titre": "Joue Pas", "artiste": "Francois Feldman Feat. Joniece Jamison", "label": "Pantheon Universal Music", "compositeurs": "Francois Feldman", "annee": 1989,"dezoom": true},
+ {"url": "https://files.catbox.moe/ra28jc.mp4", "titre": "Relax", "artiste": "Frankie Goes To Hollywood", "label": "ZTT Universal Music", "compositeurs": "P.Gill, H.Johnson, M.O'Toole, B.Nash", "annee": 1983},
+ {"url": "https://files.catbox.moe/2rx0fe.mp4", "titre": "A Nos Actes Manques", "artiste": "Fredericks / Goldman / Jones", "label": "Columbia Sony BMG", "compositeurs": "Jean Jacques Goldman", "annee": 1991},
+ {"url": "https://files.catbox.moe/pfa5ga.mp4", "titre": "Freed From Desire", "artiste": "Gala", "label": "Scorpio Music Universal Music", "compositeurs": "Gala, F-A.Carmeni, M.Molella", "annee": 1996,"dezoom": true},
+ {"url": "https://files.catbox.moe/50d0hj.mp4", "titre": "Sous Le Vent", "artiste": "Garou & Celine Dion", "label": "Columbia Sony BMG", "compositeurs": "Jacques Veneruso", "annee": 2001},
+ {"url": "https://files.catbox.moe/l71fnq.mp4", "titre": "Give Me The Night", "artiste": "George Benson", "label": "WEA Warner Music", "compositeurs": "Rod Temperton", "annee": 1980},
+ {"url": "https://files.catbox.moe/rppbme.mp4", "titre": "Careless Whisper", "artiste": "George Michael", "label": "Jivepic Sony BMG", "compositeurs": "George Michael, Andrew Ridgeley", "annee": 1984},
+ {"url": "https://files.catbox.moe/pqk86c.mp4", "titre": "Faith", "artiste": "George Michael", "label": "Jivepic Sony BMG", "compositeurs": "George Michael", "annee": 1987},
+ {"url": "https://files.catbox.moe/s4duya.mp4", "titre": "Freedom", "artiste": "George Michael", "label": "Jivepic Sony BMG", "compositeurs": "George Michael", "annee": 1990},
+ {"url": "https://files.catbox.moe/l729hs.mp4", "titre": "Crazy", "artiste": "Gnarls Barkley", "label": "WEA Warner Music France", "compositeurs": "B.Burton, T.Callaway, G.Reverberi, G.Reverberi", "annee": 2006},
+ {"url": "https://files.catbox.moe/xyi6er.mp4", "titre": "Capitaine Abandonne", "artiste": "Gold", "label": "WEA Warner Music France", "compositeurs": "Jacques Cardona, Bernard Mazauric, Emile Wandelmer", "annee": 1985},
+ {"url": "https://files.catbox.moe/i2z2wd.mp4", "titre": "Plus Pres Des Etoiles", "artiste": "Gold", "label": "WEA Warner Music France", "compositeurs": "Jean Garcia", "annee": 1985},
+ {"url": "https://files.catbox.moe/581td6.mp4", "titre": "What Is Love", "artiste": "Haddaway", "label": "Coconut Sony Music", "compositeurs": "Dee Dee Halligan, Junior Torello", "annee": 1993},
+ {"url": "https://files.catbox.moe/2hj0k0.mp4", "titre": "Adore You", "artiste": "Harry Styles", "label": "Columbia Sony Music", "compositeurs": "H.Styles, A.Allen, T.Johnson, T.Hull", "annee": 2019, "dezoom": true},
+ {"url": "https://files.catbox.moe/mof8zu.mp4", "titre": "As It Was", "artiste": "Harry Styles", "label": "Columbia Sony Music", "compositeurs": "Harry Styles, Kid Harpoon, Tyler Johnson", "annee": 2022},
+ {"url": "https://files.catbox.moe/hehd2n.mp4", "titre": "The Power Of Love", "artiste": "Huey Lewis & The News", "label": "Chrysalis EMI", "compositeurs": "Huey Lewis, Chris Hayes", "annee": 1985},
+ {"url": "https://files.catbox.moe/o83cbk.mp4", "titre": "Les Demons De Minuit", "artiste": "Images", "label": "Wagram", "compositeurs": "Philippe Mimouni, Christophe Despres, Richard Seff", "annee": 1986},
+ {"url": "https://files.catbox.moe/fmee8v.mp4", "titre": "Corps A Corps", "artiste": "Images", "label": "Wagram", "compositeurs": "Jean-Louis Pujade, Mario Ramsamy, Frederic Locci", "annee": 1986},
+ {"url": "https://files.catbox.moe/egwul8.mp4", "titre": "Maitresse", "artiste": "Images", "label": "Wagram", "compositeurs": "Jean-Louis Pujade, Frederic Locci", "annee": 1987},
+ {"url": "https://files.catbox.moe/slyht4.mp4", "titre": "Just An Illusion", "artiste": "Imagination", "label": "R&B Sony BMG", "compositeurs": "L.John, A.Ingram, S.Jolley, T.Swain", "annee": 1982},
+ {"url": "https://files.catbox.moe/fi4dnz.mp4", "titre": "Believer", "artiste": "Imagine Dragons", "label": "Polydor Universal Music", "compositeurs": "M.Larsson, D.Reynolds, B.McKee, J.Tranter, D.Platzman, W.Sermon, R.Fredriksson", "annee": 2017},
+ {"url": "https://files.catbox.moe/0nhg4l.mp4", "titre": "Don't Be So Shy (Filatov & Karas Remix)", "artiste": "Imany", "label": "Think Zik !dol", "compositeurs": "Nadia Mladjao, Stefane Goldman", "annee": 2017},
+ {"url": "https://files.catbox.moe/xqnm89.mp4", "titre": "L'Aventurier", "artiste": "Indochine", "label": "RCA Music Group Sony BMG", "compositeurs": "Nicolas Sirkis, Dominique Nicolas", "annee": 1983},
+ {"url": "https://files.catbox.moe/l66l9n.mp4", "titre": "Original Sin", "artiste": "INXS", "label": "One Records / Polydor Universal Music", "compositeurs": "Michael Hutchence, Andrew Farriss", "annee": 1983},
+ {"url": "https://files.catbox.moe/aiw353.mp4", "titre": "Pull Marine", "artiste": "Isabelle Adjani", "label": "Pantheon Universal Music", "compositeurs": "Serge Gainsbourg, Isabelle Adjani", "annee": 1983},
+ {"url": "https://files.catbox.moe/dwonms.mp4", "titre": "Makeba", "artiste": "Jain", "label": "Columbia Sony BMG", "compositeurs": "Jain", "annee": 2016},
+ {"url": "https://files.catbox.moe/2ciyd5.mp4", "titre": "Come", "artiste": "Jain", "label": "Columbia Sony Music", "compositeurs": "Jain", "annee": 2015},
+ {"url": "https://files.catbox.moe/37oaal.mp4", "titre": "Alright", "artiste": "Jain", "label": "Columbia Spookland Sony Music", "compositeurs": "Jain", "annee": 2018},
+ {"url": "https://files.catbox.moe/ffv3he.mp4", "titre": "Living In America", "artiste": "James Brown", "label": "Sony Music Sony Music", "compositeurs": "Dan Hartman, Charlie Midnight", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/htnkf1.mp4", "titre": "Virtual Insanity", "artiste": "Jamiroquai", "label": "Jivepic Sony BMG", "compositeurs": "Jay Kay, Toby Smith", "annee": 1996},
+ {"url": "https://files.catbox.moe/wbs09t.mp4", "titre": "Empire State Of Mind", "artiste": "Jay-Z Feat. Alicia Keys", "label": "WEA Warner Music France", "compositeurs": "Alicia Keys", "annee": 2009},
+ {"url": "https://files.catbox.moe/n2ipln.mp4", "titre": "Je Te Donne", "artiste": "Jean Jacques Goldman & Michael Jones", "label": "Columbia Sony BMG", "compositeurs": "Jean-Jacques Goldman, Michael Jones", "annee": 1986},
+ {"url": "https://files.catbox.moe/7da2cr.mp4", "titre": "Quand La Musique Est Bonne", "artiste": "Jean-Jacques Goldman", "label": "SME France Sony Music", "compositeurs": "Jean-Jacques Goldman", "annee": 1982, "dezoom": true},
+ {"url": "https://files.catbox.moe/q3q19y.mp4", "titre": "Encore Un Matin", "artiste": "Jean-Jacques Goldman", "label": "SME France Sony Music", "compositeurs": "Jean-Jacques Goldman", "annee": 1984},
+ {"url": "https://files.catbox.moe/xf3itu.mp4", "titre": "Je Marche Seul", "artiste": "Jean-Jacques Goldman", "label": "SME France Sony Music", "compositeurs": "Jean-Jacques Goldman", "annee": 1984},
+ {"url": "https://files.catbox.moe/64mo3o.mp4", "titre": "La-Bas", "artiste": "Jean-Jacques Goldman Feat. Sirima", "label": "SME France Sony Music", "compositeurs": "Jean-Jacques Goldman", "annee": 1987},
+ {"url": "https://files.catbox.moe/6y490h.mp4", "titre": "Macumba", "artiste": "Jean-Pierre Mader", "label": "Flarenasch Musidisc", "compositeurs": "Jean-Pierre Mader, Richard Seff", "annee": 1985},
+ {"url": "https://files.catbox.moe/0t6ken.mp4", "titre": "Toute Premiere Fois", "artiste": "Jeanne Mas", "label": "EMI EMI Music France", "compositeurs": "Jeanne Mas, Zanelli, Romano Musumarra", "annee": 1984},
+ {"url": "https://files.catbox.moe/76we06.mp4", "titre": "En Rouge Et Noir", "artiste": "Jeanne Mas", "label": "EMI EMI Music France", "compositeurs": "Jeanne Mas, Romano Musumarra", "annee": 1986, "dezoom": true},
+ {"url": "https://files.catbox.moe/wvjurl.mp4", "titre": "Waiting For Tonight", "artiste": "Jennifer Lopez", "label": "Sony Music Sony BMG", "compositeurs": "Maria Christensen, Michael Garvin, Phil Temple", "annee": 1999, "dezoom": true},   
+ {"url": "https://files.catbox.moe/ttspxi.mp4", "titre": "When The Rain Begins To Fall", "artiste": "Jermaine Jackson & Pia Zadora", "label": "Ariola Sony Music", "compositeurs": "Peggy March, Michael Bradley, Steve Wittmack", "annee": 1984, "dezoom": true},
+ {"url": "https://files.catbox.moe/nqb9vo.mp4", "titre": "I Can See Clearly Now", "artiste": "Jimmy Cliff", "label": "Columbia Sony Music", "compositeurs": "Johnny Nash", "annee": 1994, "dezoom": true},
+ {"url": "https://files.catbox.moe/ryaukh.mp4", "titre": "You Make Me Feel", "artiste": "Jimmy Sommerville", "label": "London Barclay", "compositeurs": "James Wirrick, Sylvester James", "annee": 1990},
+ {"url": "https://files.catbox.moe/1jxbl5.mp4", "titre": "Love Me Again", "artiste": "John Newman", "label": "Barclay Universal Music", "compositeurs": "Steve Booker, John Newman", "annee": 2013},
+ {"url": "https://files.catbox.moe/2nk85b.mp4", "titre": "You're The One That I Want", "artiste": "John Travolta Feat. Olivia Newton-John", "label": "RSO Universal Music", "compositeurs": "John Farrar", "annee": 1978},
+ {"url": "https://files.catbox.moe/hgu8ai.mp4", "titre": "Quelque Chose De Tennessee", "artiste": "Johnny Hallyday", "label": "Mercury Universal Music", "compositeurs": "Michel Berger", "annee": 1985},
+ {"url": "https://files.catbox.moe/t77tju.mp4", "titre": "L'Envie", "artiste": "Johnny Hallyday", "label": "Mercury Universal Music", "compositeurs": "Jean-Jacques Goldman", "annee": 1986},
+ {"url": "https://files.catbox.moe/52pkxv.mp4", "titre": "Je Te Promets", "artiste": "Johnny Hallyday", "label": "Mercury Universal Music", "compositeurs": "Jean-Jacques Goldman", "annee": 1986},
+ {"url": "https://files.catbox.moe/bur9lo.mp4", "titre": "Allumer Le Feu", "artiste": "Johnny Hallyday", "label": "Mercury Universal Music", "compositeurs": "Zazie, Pascal Obispo, Pierre Jaconelli", "annee": 1998},
+ {"url": "https://files.catbox.moe/s6gzu5.mp4", "titre": "La Fille Aux Bas Nylons", "artiste": "Julien Clerc", "label": "Virgin Records Universal Music", "compositeurs": "Julien Clerc, Luc Plamondon", "annee": 1984},
+ {"url": "https://files.catbox.moe/yxyqm0.mp4", "titre": "Les Limites", "artiste": "Julien Dore", "label": "Jivepic Sony BMG", "compositeurs": "David Scrima", "annee": 2008},
+ {"url": "https://files.catbox.moe/m3efrz.mp4", "titre": "Kiss Me Forever", "artiste": "Julien Dore", "label": "Jivepic Sony BMG", "compositeurs": "Julien Dore", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/9gtj2e.mp4", "titre": "Paris-Seychelles", "artiste": "Julien Dore", "label": "Columbia Sony BMG", "compositeurs": "Julien Dore, Darko", "annee": 2013, "dezoom": true},
+ {"url": "https://files.catbox.moe/638ojn.mp4", "titre": "Le Lac", "artiste": "Julien Dore", "label": "Columbia Sony BMG", "compositeurs": "Julien Dore, Darko, Baptiste Homo", "annee": 2016, "dezoom": true},
+ {"url": "https://files.catbox.moe/r7e8b5.mp4", "titre": "Sublime & Silence", "artiste": "Julien Dore", "label": "Columbia Sony BMG Music", "compositeurs": "Julien Dore", "annee": 2016, "dezoom": true},
+ {"url": "https://files.catbox.moe/6ig5w7.mp4", "titre": "Coco Caline", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Julien Dore, Darko", "annee": 2017},
+ {"url": "https://files.catbox.moe/8qr2jb.mp4", "titre": "Porto-Vecchio", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Julien Dore, Darko", "annee": 2017, "dezoom": true},
+ {"url": "https://files.catbox.moe/xrwglp.mp4", "titre": "La Fievre", "artiste": "Julien Dore", "label": "Sony Music Entertainement France Sony Music", "compositeurs": "Julien Dore", "annee": 2020},
+ {"url": "https://files.catbox.moe/oaqj03.mp4", "titre": "Nous", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Julien Dore", "annee": 2020, "dezoom": true},
+ {"url": "https://files.catbox.moe/c3zjql.mp4", "titre": "Barracuda II", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Julien Dore", "annee": 2020, "dezoom": true},
+ {"url": "https://files.catbox.moe/v3c3sv.mp4", "titre": "All I Want For Christmas Is Nous", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Julien Dore", "annee": 2020, "dezoom": true},
+ {"url": "https://files.catbox.moe/11ppc4.mp4", "titre": "Kiki", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Julien Dore", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/mxnmyl.mp4", "titre": "Waf", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Julien Dore", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/zbt4wm.mp4", "titre": "Toutes Les Femmes De Ta Vie", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Billy Steinberg, Johan Aberg, Sigurd Heimdal Rosnes", "annee": 2024},
+ {"url": "https://files.catbox.moe/j1y35p.mp4", "titre": "Les Demons De Minuit", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "S,C.Despres, P.Mimouni, J-L.Pujade, M.Ramsamy", "annee": 2024, "dezoom": true},
+ {"url": "https://files.catbox.moe/uhw5a7.mp4", "titre": "Ah Les Crocodiles", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Pierre Yves Lombard, Samuel Patole", "annee": 2024, "dezoom": true},
+ {"url": "https://files.catbox.moe/9jnv51.mp4", "titre": "Pourvu Qu'Elles Soient Douces", "artiste": "Julien Dore", "label": "Columbia Sony Music", "compositeurs": "Laurent Boutonnat, Mylene Farmer", "annee": 2024, "dezoom": true},
+ {"url": "https://files.catbox.moe/tromgr.mp4", "titre": "Africa", "artiste": "Julien Dore & Dick Rivers", "label": "Columbia Sony Music", "compositeurs": "Jean Michel Beriat, Jean Pierre Goussaud, Pascal Stive", "annee": 2018, "dezoom": true},
+ {"url": "https://files.catbox.moe/aoakbu.mp4", "titre": "Chou Wasabi", "artiste": "Julien Dore Feat. Micky Green", "label": "Columbia Sony BMG", "compositeurs": "Julien Dore, Micky Green, Julien Noel", "annee": 2014, "dezoom": true},
+ {"url": "https://files.catbox.moe/euqxw9.mp4", "titre": "Can't Stop The Feeling", "artiste": "Justin Timberlake", "label": "Jivepic Sony Music", "compositeurs": "Justin Timberlake, Max Martin, Shellback", "annee": 2016},
+ {"url": "https://files.catbox.moe/2fhrae.mp4", "titre": "Rock Your Body", "artiste": "Justin Timberlake", "label": "Jivepic Sony BMG", "compositeurs": "Justin Timberlake, Chad Hugo, Pharrell Williams", "annee": 2003, "dezoom": true},
+ {"url": "https://files.catbox.moe/zhi2zc.mp4", "titre": "Femme Like U", "artiste": "K-Maro", "label": "Up Music Warner Music France", "compositeurs": "Cyril Kamar, Louis Côté", "annee": 2004, "dezoom": true},
+ {"url": "https://files.catbox.moe/qek94p.mp4", "titre": "Running Up That Hill", "artiste": "Kate Bush", "label": "EMI EMI", "compositeurs": "Kate Bush", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/72stcx.mp4", "titre": "Roar", "artiste": "Katy Perry", "label": "A.Z. Universal Music", "compositeurs": "K.Perry, L.Gottwald, M.Martin, B.McKee, H.Walter", "annee": 2013, "dezoom": true},
+ {"url": "https://files.catbox.moe/pwlaqi.mp4", "titre": "Last Friday Night (T.G.I.F.)", "artiste": "Katy Perry", "label": "EMI Music EMI Music France", "compositeurs": "K.Perry, L.Gottwald, M.Martin, B.McKee", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/5ir43h.mp4", "titre": "Firework", "artiste": "Katy Perry", "label": "EMI Music EMI Music France", "compositeurs": "Stargate, S.Wilhelm, E.Dean, K.Perry", "annee": 2010, "dezoom": true},
+ {"url": "https://files.catbox.moe/az7680.mp4", "titre": "Footloose", "artiste": "Kenny Loggins", "label": "Columbia Sony Music", "compositeurs": "Kenny Loggins, Dean Pitchford", "annee": 1984, "dezoom": true},
+ {"url": "https://files.catbox.moe/1kibl0.mp4", "titre": "Everybody's Changing", "artiste": "Keane", "label": "A.Z. Universal Music", "compositeurs": "Tim Rice-Oxley, Tom Chaplin, Richard Hughes", "annee": 2005, "dezoom": true},
+ {"url": "https://files.catbox.moe/wxmpis.mp4", "titre": "Bette Davis Eyes", "artiste": "Kim Carnes", "label": "Warner Music Warner Music", "compositeurs": "Jackie DeShannon", "annee": 1981},
+ {"url": "https://files.catbox.moe/d3fa55.mp4", "titre": "I Was Made For Lovin' You", "artiste": "Kiss", "label": "Casablanca Universal Music", "compositeurs": "Paul Stanley, Desmond Child, Vini Poncia", "annee": 1979},
+ {"url": "https://files.catbox.moe/5agej8.mp4", "titre": "Celebration", "artiste": "Kool & The Gang", "label": "One Records / Polydor Universal Music", "compositeurs": "R.Bell, C.Smith, G.Brown, J.Taylor, R.Mickens, E.Toon Jr., R.Bell, E.Deodato", "annee": 1980},
+ {"url": "https://files.catbox.moe/5oclks.mp4", "titre": "Get Down On It", "artiste": "Kool & The Gang", "label": "One Records / Polydor Universal Music", "compositeurs": "J.Taylor, R.Bell, R.Bell, G.Brown, R.Mickens, C.Smith, C.Smith, D.Thomas", "annee": 1981},
+ {"url": "https://files.catbox.moe/krw1e7.mp4", "titre": "Fresh", "artiste": "Kool & The Gang", "label": "Mercury Universal Music", "compositeurs": "James Taylor, Sandy Linzer, Kool & The Gang", "annee": 1984},
+ {"url": "https://files.catbox.moe/ailff8.mp4", "titre": "Cherish", "artiste": "Kool & The Gang", "label": "Mercury Universal Music", "compositeurs": "James Taylor, Ronald Bell, Kool & The Gang", "annee": 1985},
+ {"url": "https://files.catbox.moe/7d6r2r.mp4", "titre": "This Girl", "artiste": "Kungs & Cookin’ On 3 Burners", "label": "Barclay Universal Music", "compositeurs": "Lance Ferguson, Ivan Katchoyan, Jake Mason", "annee": 2016},
+ {"url": "https://files.catbox.moe/wl7fqe.mp4", "titre": "I Feel So Bad", "artiste": "Kungs Feat. Ephemerals", "label": "Barclay Universal Music", "compositeurs": "Kungs, Ephemeral", "annee": 2016},
+ {"url": "https://files.catbox.moe/zjl704.mp4", "titre": "Don't You Know", "artiste": "Kungs Feat. Jamie N Commons", "label": "Barclay Universal Music", "compositeurs": "Melanie Pereira, Jamie N Commons", "annee": 2016},
+ {"url": "https://files.catbox.moe/mxafls.mp4", "titre": "Clap Your Hands", "artiste": "Kungs", "label": "Island Def Jam Universal Music", "compositeurs": "Kungs, A.Warner, P.W.Keusch, T.Mann, A.Jackson, I.Spagna, O.Bacciocchi, L.Pignagnoli", "annee": 2022},
+ {"url": "https://files.catbox.moe/v7hrgv.mp4", "titre": "Never Going Home", "artiste": "Kungs", "label": "Island Def Jam Universal Music", "compositeurs": "Valentin Brunel, Martin Picandet, Andrea Tirone", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/ivskok.mp4", "titre": "Can't Get You Out Of My Head", "artiste": "Kylie Minogue", "label": "Capitol EMI Music France", "compositeurs": "Cathy Dennis, Rob Davis", "annee": 2001, "dezoom": true},
+ {"url": "https://files.catbox.moe/syhcbu.mp4", "titre": "Shallow", "artiste": "Lady Gaga & Bradley Cooper", "label": "Polydor Universal Music", "compositeurs": "L.Gaga, A.Wyatt, A.Rossomando, M.Ronson", "annee": 2018},
+ {"url": "https://files.catbox.moe/yn3x1x.mp4", "titre": "Hold My Hand", "artiste": "Lady Gaga", "label": "Polydor Universal Music", "compositeurs": "Lady Gaga, BloodPop", "annee": 2022},
+ {"url": "https://files.catbox.moe/1l1w4k.mp4", "titre": "Die With A Smile", "artiste": "Lady Gaga & Bruno Mars", "label": "Polydor Universal Music", "compositeurs": "B.Mars, L.Gaga, D.Emile II, A.Watt J.Fauntleroy", "annee": 2024},
+ {"url": "https://files.catbox.moe/e6n410.mp4", "titre": "It Ain't Over 'Til It's Over", "artiste": "Lenny Kravitz", "label": "Virgin Virgin", "compositeurs": "Lenny Kravitz", "annee": 1991},
+ {"url": "https://files.catbox.moe/9rnwhq.mp4", "titre": "La Chanson Des Restos", "artiste": "Les Enfoires", "label": "Columbia Sony Music", "compositeurs": "Jean-Jacques Goldman", "annee": 1986},
+ {"url": "https://files.catbox.moe/i1pu1q.mp4", "titre": "Marcia Baila", "artiste": "Les Rita Mitsouko", "label": "Because Music Because Music", "compositeurs": "Catherine Ringer, Fred Chichin", "annee": 1984, "dezoom": true},
+ {"url": "https://files.catbox.moe/6eh9tc.mp4", "titre": "C'Est Comme Ca", "artiste": "Les Rita Mitsouko", "label": "Because Music Because Music", "compositeurs": "Catherine Ringer, Fred Chichin", "annee": 1986, "dezoom": true},
+ {"url": "https://files.catbox.moe/jfuxp2.mp4", "titre": "Andy", "artiste": "Les Rita Mitsouko", "label": "Because Music Because Music", "compositeurs": "Catherine Ringer, Fred Chichin", "annee": 1986, "dezoom": true},
+ {"url": "https://files.catbox.moe/pbaewd.mp4", "titre": "Old Town Road", "artiste": "Lil Nas X Feat. Billy Ray Cyrus", "label": "Columbia Sony Music", "compositeurs": "Montero Hill, Trent Reznor, Atticus Ross", "annee": 2019},
+ {"url": "https://files.catbox.moe/4foxxy.mp4", "titre": "Les Brunes Comptent Pas Pour Des Prunes", "artiste": "Lio", "label": "Polydor Universal Music", "compositeurs": "Jacques Duvall, Marc Moulin", "annee": 1986},
+ {"url": "https://files.catbox.moe/gptoru.mp4", "titre": "All Night Long", "artiste": "Lionel Richie", "label": "Mercury Universal Music", "compositeurs": "Lionel Richie", "annee": 1983},
+ {"url": "https://files.catbox.moe/ilrv1p.mp4", "titre": "Midi Sur Novembre", "artiste": "Louane Feat. Julien Dore", "label": "Mercury Universal Music", "compositeurs": "Julien Dore", "annee": 2018},
+ {"url": "https://files.catbox.moe/gqxa7h.mp4", "titre": "Thunderclouds", "artiste": "LSD", "label": "Columbia Sony Music", "compositeurs": "T.McKenzie, S.Furler, T.Pentz, H.Allen, P.Meckseper", "annee": 2018, "dezoom": true},
+ {"url": "https://files.catbox.moe/y5e0wb.mp4", "titre": "Danza Kuduro", "artiste": "Lucenzo Feat. Don Omar", "label": "U.S.M. Universal Music", "compositeurs": "Lucenzo, Don Omar", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/hdlrxi.mp4", "titre": "Machistador", "artiste": "M", "label": "Delabel Universal Music", "compositeurs": "Matthieu Chedid", "annee": 1998},
+ {"url": "https://files.catbox.moe/rdqtwq.mp4", "titre": "Alexandrie Alexandra", "artiste": "M. Pokora", "label": "TF1 Musique Entreprises Music", "compositeurs": "Claude Francois, Jean-Pierre Bourtayre", "annee": 2017},
+ {"url": "https://files.catbox.moe/17p1kf.mp4", "titre": "Cette Annee La", "artiste": "M. Pokora", "label": "TF1 Musique Sony Music", "compositeurs": "Judy Parker, Bob Gaudio, Eddy Marnay", "annee": 2016},
+ {"url": "https://files.catbox.moe/3df7a5.mp4", "titre": "Les Planetes", "artiste": "M. Pokora", "label": "TF1 Musique Sony Music", "compositeurs": "Yohann Malory, Tristan Salvati", "annee": 2019},
+ {"url": "https://files.catbox.moe/ua6q6r.mp4", "titre": "Mieux Que Nous", "artiste": "M. Pokora Feat. Soprano", "label": "Parlophone Warner Music France", "compositeurs": "Soprano, Corneille, S.Medeiros, O.Ebele, U.Ebele, A.Hagos", "annee": 2015},
+ {"url": "https://files.catbox.moe/avrxhm.mp4", "titre": "Belinda", "artiste": "M. Pokora", "label": "TF1 Musique", "compositeurs": "Des Parton", "annee": 2016},
+ {"url": "https://files.catbox.moe/s7cx3i.mp4", "titre": "On Est La", "artiste": "M. Pokora", "label": "EMI Music EMI Music France", "compositeurs": "Corneille, Matthieu Mendes, Fred Chateau", "annee": 2012},
+ {"url": "https://files.catbox.moe/ojprhf.mp4", "titre": "A Nos Actes Manques", "artiste": "M. Pokora", "label": "EMI Music EMI Music France", "compositeurs": "Jean Jacques Goldman", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/1cuona.mp4", "titre": "Comme D'Habitude", "artiste": "M. Pokora", "label": "TF1 Musique Sony Music", "compositeurs": "Jacques Revaux, Claude Francois", "annee": 2016, "dezoom": true},
+ {"url": "https://files.catbox.moe/90okga.mp4", "titre": "Toi Et Le Soleil", "artiste": "M. Pokora", "label": "TF1 Entreprises Music Sony Music", "compositeurs": "Johnny Nash, Eddy Marnay", "annee": 2017, "dezoom": true},
+ {"url": "https://files.catbox.moe/giqi5l.mp4", "titre": "Envole Moi", "artiste": "M. Pokora Feat. Tal", "label": "My Major Company", "compositeurs": "Jean Jacques Goldman", "annee": 2012, "dezoom": true},
+ {"url": "https://files.catbox.moe/pd24kp.mp4", "titre": "Voir La Nuit S'Emballer", "artiste": "M. Pokora", "label": "Parlophone Warner Music France", "compositeurs": "E.Dean, J.Franks, T.Troelsen, W.Lobban Bean, T.Delmar, T.Delmar", "annee": 2015, "dezoom": true},
+ {"url": "https://files.catbox.moe/g46w24.mp4", "titre": "Le Monde", "artiste": "M. Pokora", "label": "Parlophone Warner Music France", "compositeurs": "Yohann Malory, Tristan Salvati", "annee": 2014, "dezoom": true},
+ {"url": "https://files.catbox.moe/vdxwg1.mp4", "titre": "Can't Hold Us", "artiste": "Macklemore & Ryan Lewis Feat. Ray Dalton", "label": "WEA Warner Music France", "compositeurs": "Macklemore", "annee": 2013, "dezoom": true},
+ {"url": "https://files.catbox.moe/qg11js.mp4", "titre": "Into The Groove", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna, Stephen Bray", "annee": 1985},
+ {"url": "https://files.catbox.moe/mjh4ln.mp4", "titre": "La Isla Bonita", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna, Patrick Leonard, Bruce Gaitsch", "annee": 1987},
+ {"url": "https://files.catbox.moe/xedb5d.mp4", "titre": "Material Girl", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Peter Brown, Robert Rans", "annee": 1985},
+ {"url": "https://files.catbox.moe/6l16z1.mp4", "titre": "Like A Prayer", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna, Patrick Leonard", "annee": 1989},
+ {"url": "https://files.catbox.moe/trb6sv.mp4", "titre": "Like A Virgin", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Tom Kelly, Billy Steinberg", "annee": 1984},
+ {"url": "https://files.catbox.moe/4ey0so.mp4", "titre": "Live To Tell", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna, Patrick Leonard", "annee": 1986},
+ {"url": "https://files.catbox.moe/et2h90.mp4", "titre": "Lucky Star", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna", "annee": 1983},
+ {"url": "https://files.catbox.moe/ctbvlo.mp4", "titre": "Papa Don't Preach", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna, Brian Elliot", "annee": 1986, "dezoom": true},
+ {"url": "https://files.catbox.moe/qrq2fq.mp4", "titre": "Vogue", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna, Shep Pettibone", "annee": 1990},
+ {"url": "https://files.catbox.moe/lgyl9a.mp4", "titre": "Hung Up", "artiste": "Madonna", "label": "WEA Warner Music France", "compositeurs": "Madonna, Stuart Price", "annee": 2005},
+ {"url": "https://files.catbox.moe/8v1q54.mp4", "titre": "Elle A Les Yeux Revolver", "artiste": "Marc Lavoine", "label": "Avrep BMG", "compositeurs": "Marc Lavoine, Fabrice Aboulker", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/jpo9bt.mp4", "titre": "All I Want For Christmas Is You", "artiste": "Mariah Carey", "label": "Jivepic Sony BMG", "compositeurs": "Walter Afanasieff, Mariah Carey", "annee": 1994},
+ {"url": "https://files.catbox.moe/q9tb3s.mp4", "titre": "Coeur Maladroit", "artiste": "Marine", "label": "Island Universal Music", "compositeurs": "Marine, Sebastien Rousselet", "annee": 2025, "dezoom": true},
+ {"url": "https://files.catbox.moe/118gw3.mp4", "titre": "Uptown Funk", "artiste": "Mark Ronson Featuring Bruno Mars", "label": "Columbia Sony BMG", "compositeurs": "Mark Ronson, Jeff Bhasker, Philip Lawrence", "annee": 2014, "dezoom": true},
+ {"url": "https://files.catbox.moe/ly28ni.mp4", "titre": "Girls Like You", "artiste": "Maroon 5 Feat. Cardi B", "label": "Polydor Universal Music", "compositeurs": "A.Levine, H.Walter, B-Talia.Hazzard, J.Evigan, G.Stone", "annee": 2018},
+ {"url": "https://files.catbox.moe/c8tcrw.mp4", "titre": "Moves Like Jagger", "artiste": "Maroon 5 Feat. Christina Aguilera", "label": "Polydor Universal Music", "compositeurs": "A.Levine, Shellback, B.Levin, A.Malik", "annee": 2011},
+ {"url": "https://files.catbox.moe/lhl7j9.mp4", "titre": "We Are The People", "artiste": "Martin Garrix Feat. Bono & The Edge", "label": "RCA Group Sony Music", "compositeurs": "S-E.Carmody, P-D.Hewson, M.Garritsen, A.Nedler, D.Evans, K.Fogelmark", "annee": 2021},
+ {"url": "https://files.catbox.moe/1h6d4c.mp4", "titre": "Sexual Healing", "artiste": "Marvin Gaye", "label": "Columbia Sony Music", "compositeurs": "Marvin Gaye, Odell Brown, David Ritz", "annee": 1982, "dezoom": true},
+ {"url": "https://files.catbox.moe/aud48j.mp4", "titre": "Jerusalema", "artiste": "Master KG Feat. Nomcebo", "label": "Elektra Warner Music France", "compositeurs": "Kgaogelo Moagi, Nomcebo Zikode", "annee": 2020, "dezoom": true},
+ {"url": "https://files.catbox.moe/r0pnjv.mp4", "titre": "U Can't Touch This", "artiste": "MC Hammer", "label": "Capitol EMI", "compositeurs": "James Johnson, Alonzo Miller, MC Hammer", "annee": 1990, "dezoom": true},
+ {"url": "https://files.catbox.moe/ipy8wt.mp4", "titre": "Creepin'", "artiste": "Metro Boomin Feat. The Weeknd, Diddy & 21 Savage", "label": "Island Def Jam Universal Music", "compositeurs": "E.Sermon, P.Smith, C.Hawkins, M.Jones, N.Ryan, R.Ryan", "annee": 2023, "dezoom": true},
+ {"url": "https://files.catbox.moe/pnz4sw.mp4", "titre": "Love Never Felt So Good", "artiste": "Michael Jackson & Justin Timberlake", "label": "Jivepic Sony BMG", "compositeurs": "Paul Anka, Michael Jackson", "annee": 2014, "dezoom": true},
+ {"url": "https://files.catbox.moe/m3u7fz.mp4", "titre": "Gone Too Soon", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Larry Grossman, Buz Kohan", "annee": 1993, "dezoom": true},
+ {"url":"https://files.catbox.moe/if6ndn.mp4","titre":"Don't Stop 'Til You Get Enough","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson, Greg Philliganes","annee":1979},
+ {"url": "https://files.catbox.moe/5xoz0m.mp4", "titre": "She's Out Of My Life", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Tom Bahler", "annee": 1979, "dezoom": true},
+ {"url":"https://files.catbox.moe/vygkfg.mp4","titre":"Rock With You","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Rod Temperton","annee":1980},
+ {"url":"https://files.catbox.moe/pwsw1x.mp4","titre":"Billie Jean","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Michael Jackson","annee":1982},
+ {"url": "https://files.catbox.moe/ukqe81.mp4", "titre": "Beat It", "artiste": "Michael Jackson", "label": "Sony Music Legacy Sony Music", "compositeurs": "Michael Jackson", "annee": 1983, "dezoom": true},
+ {"url": "https://files.catbox.moe/b7suls.mp4", "titre": "Thriller", "artiste": "Michael Jackson", "label": "Sony Music Legacy Sony BMG", "compositeurs": "Rod Temperton", "annee": 1983, "dezoom": true},
+ {"url": "https://files.catbox.moe/75dok7.mp4", "titre": "Bad", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson", "annee": 1987},
+ {"url": "https://files.catbox.moe/nfcqvi.mp4", "titre": "The Way You Make Me Feel", "artiste": "Michael Jackson", "label": "Jivepic Sony Music", "compositeurs": "Michael Jackson", "annee": 1987},
+ {"url":"https://files.catbox.moe/ae3cr9.mp4","titre":"Another Part Of Me","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Michael Jackson","annee":1988},
+ {"url":"https://files.catbox.moe/lof41x.mp4","titre":"Man In The Mirror","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Siedah Garrett, Glen Ballard","annee":1988},
+ {"url":"https://files.catbox.moe/u8bbo8.mp4","titre":"Dirty Diana","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson","annee":1989},
+ {"url": "https://files.catbox.moe/nxzyje.mp4", "titre": "Smooth Criminal", "artiste": "Michael Jackson", "label": "Jivepic Sony Music", "compositeurs": "Michael Jackson", "annee": 1989},
+ {"url":"https://files.catbox.moe/988x14.mp4","titre":"Liberian Girl","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson","annee":1989},
+ {"url":"https://files.catbox.moe/u402jm.mp4","titre":"Leave Me Alone","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson","annee":1989},
+ {"url": "https://files.catbox.moe/6g9f17.mp4", "titre": "Black Or White", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson", "annee": 1991},
+ {"url":"https://files.catbox.moe/p4auju.mp4","titre":"In The Closet","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson, Teddy Riley","annee":1992},
+ {"url":"https://files.catbox.moe/t79ksg.mp4","titre":"Heal The World","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Michael Jackson","annee":1992},
+ {"url":"https://files.catbox.moe/zq0z2a.mp4","titre":"Who Is It","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Michael Jackson","annee":1992},
+ {"url":"https://files.catbox.moe/zxpxs6.mp4","titre":"Jam","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"M.Jackson, T.Riley, B.Swedien, R.Moore","annee":1992},
+ {"url": "https://files.catbox.moe/7oe3z9.mp4", "titre": "Remember The Time", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson, Teddy Riley, Bernard Belle", "annee": 1992},
+ {"url":"https://files.catbox.moe/ftxa98.mp4","titre":"Give In To Me","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson, Bill Bottrell","annee":1993},
+ {"url":"https://files.catbox.moe/i2t4jn.mp4","titre":"Will You Be There","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson","annee":1993},
+ {"url":"https://files.catbox.moe/n147xz.mp4","titre":"You Are Not Alone","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"R. Kelly","annee":1995},
+ {"url":"https://files.catbox.moe/pdx3nb.mp4","titre":"Childhood","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson","annee":1995},
+ {"url":"https://files.catbox.moe/io7qvb.mp4","titre":"Earth Song","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Michael Jackson","annee":1995},
+ {"url": "https://files.catbox.moe/q4ynxd.mp4", "titre": "They Don't Care About Us", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson", "annee": 1996},
+ {"url":"https://files.catbox.moe/ra3os7.mp4","titre":"Stranger In Moscow","artiste":"Michael Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson","annee":1996},
+ {"url": "https://files.catbox.moe/df0xtv.mp4", "titre": "Ghosts", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson, Teddy Riley", "annee": 1997},
+ {"url":"https://files.catbox.moe/whnz8i.mp4","titre":"Blood On The Dance Floor","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Michael Jackson, Teddy Riley","annee":1997},
+ {"url":"https://files.catbox.moe/k93lo1.mp4","titre":"You Rock My World","artiste":"Michael Jackson","label":"Jivepic Sony BMG","compositeurs":"Michael Jackson, Rodney Jerkins, Fred Jerkins III","annee":2002},
+ {"url": "https://files.catbox.moe/sr456s.mp4", "titre": "This Is It", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson", "annee": 2009},
+ {"url": "https://files.catbox.moe/wb0kyp.mp4", "titre": "Love Never Felt So Good", "artiste": "Michael Jackson", "label": "Jivepic Sony BMG", "compositeurs": "Paul Anka, Michael Jackson", "annee": 2014},
+ {"url":"https://files.catbox.moe/asxwow.mp4","titre":"Scream","artiste":"Michael Jackson feat. Janet Jackson","label":"Jivepic Sony Music","compositeurs":"Michael Jackson","annee":1995},
+ {"url": "https://files.catbox.moe/x5zkxn.mp4", "titre": "Say Say Say", "artiste": "Michael Jackson feat. Paul McCartney", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson, Paul McCartney", "annee": 1983},
+ {"url": "https://files.catbox.moe/g0seb4.mp4", "titre": "Les Princes Des Villes", "artiste": "Michel Berger", "label": "WEA Warner Music France", "compositeurs": "Michel Berger", "annee": 1981},
+ {"url": "https://files.catbox.moe/awnymo.mp4", "titre": "Chanter Pour Ceux Qui Sont Loin De Chez Eux", "artiste": "Michel Berger", "label": "WEA Warner Music France", "compositeurs": "Michel Berger", "annee": 1985},
+ {"url": "https://files.catbox.moe/gc1z0k.mp4", "titre": "Le Paradis Blanc", "artiste": "Michel Berger", "label": "WEA Warner Music France", "compositeurs": "Michel Berger", "annee": 1990},
+ {"url": "https://files.catbox.moe/x0sr3a.mp4", "titre": "Flowers", "artiste": "Miley Cyrus", "label": "Columbia Sony Music", "compositeurs": "Miley Cyrus, Gregory Aldae Hein, Michael Pollack", "annee": 2023, "dezoom": true},
+ {"url": "https://files.catbox.moe/9n9aeg.mp4", "titre": "Dream As One", "artiste": "Miley Cyrus", "label": "Columbia Sony Music", "compositeurs": "M.Cyrus, M.Ronson, A.Wyatt, S.Franglen", "annee": 2025, "dezoom": true},
+ {"url": "https://files.catbox.moe/jykzv9.mp4", "titre": "You're My Heart, You're My Soul", "artiste": "Modern Talking", "label": "SME France SME France", "compositeurs": "Dieter Bohlen", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/8gl38w.mp4", "titre": "Lady", "artiste": "Modjo", "label": "Barclay Universal Music", "compositeurs": "Yann Destagnol, Romain Tranchart", "annee": 2000},
+ {"url": "https://files.catbox.moe/166ptw.mp4", "titre": "One Night In Bangkok", "artiste": "Murray Head", "label": "RCA Music Group Sony BMG", "compositeurs": "Benny Andersson, Bjorn Ulvaeus", "annee": 1984},
+ {"url": "https://files.catbox.moe/tmaroq.mp4", "titre": "Starlight", "artiste": "Muse", "label": "WEA Warner Music France", "compositeurs": "Muse, M.Bellamy, D.Howard, C.Wolstenholme", "annee": 2006, "dezoom": true},
+ {"url": "https://files.catbox.moe/14m995.mp4", "titre": "Rever (Live)", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1997, "dezoom": true},
+ {"url": "https://files.catbox.moe/p12csd.mp4", "titre": "Combien Pour La Nuit", "artiste": "Mylene Farmer Feat. DJ Snake", "label": "Stuffed Monkey Sony Music Entertainment", "compositeurs": "M.Farmer,W.GRIGAHCINE, S.DEVAULT, M.PARISI, G.PARISI, V.THELL et KIDDO", "annee": 2026, "dezoom": true},
+ {"url": "https://files.catbox.moe/iskeez.mp4", "titre": "Des Lols Et Des Quoi", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "DJ LEWIS, Antoine CHATENET", "annee": 2026, "dezoom": true},
+ {"url": "https://files.catbox.moe/u2nn37.mp4", "titre": "Plus Grandir", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1985},
+ {"url": "https://files.catbox.moe/l1i5uz.mp4", "titre": "Libertine", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Jean-Claude Dequeant, Laurent Boutonnat", "annee": 1986},
+ {"url": "https://files.catbox.moe/5wivhk.mp4", "titre": "Sans Contrefacon", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1987},
+ {"url": "https://files.catbox.moe/cdqbon.mp4", "titre": "Tristana", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1987},
+ {"url": "https://files.catbox.moe/8akgcq.mp4", "titre": "Ainsi Soit Je...", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1988},
+ {"url": "https://files.catbox.moe/5d2nkg.mp4", "titre": "Pourvu Qu'Elles Soient Douces", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1988},
+ {"url": "https://files.catbox.moe/hfpe6q.mp4", "titre": "A Quoi Je Sers", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1989, "dezoom": true},
+ {"url": "https://files.catbox.moe/ts3x1d.mp4", "titre": "Sans Logique", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1989, "dezoom": true},
+ {"url": "https://files.catbox.moe/ovoikg.mp4", "titre": "Desenchantee", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1991},
+ {"url": "https://files.catbox.moe/a2gi51.mp4", "titre": "Je T'aime Melancolie", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1991},
+ {"url": "https://files.catbox.moe/4zvfu4.mp4", "titre": "Que Mon Coeur Lache", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1992, "dezoom": true},
+ {"url": "https://files.catbox.moe/boqxgh.mp4", "titre": "L'Instant X", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1995, "dezoom": true},
+ {"url": "https://files.catbox.moe/h1214o.mp4", "titre": "XXL", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1995, "dezoom": true},
+ {"url": "https://files.catbox.moe/nfx8wa.mp4", "titre": "California", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1996, "dezoom": true},
+ {"url": "https://files.catbox.moe/6gw9it.mp4", "titre": "L'Ame-Stram-Gram", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1999},
+ {"url": "https://files.catbox.moe/w5vz2c.mp4", "titre": "Je Te Rends Ton Amour", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1999, "dezoom": true},
+ {"url": "https://files.catbox.moe/84j13n.mp4", "titre": "Optimistique Moi", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer", "annee": 2000, "dezoom": true},
+ {"url": "https://files.catbox.moe/zu5d54.mp4", "titre": "Innamoramento", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 2000, "dezoom": true},
+ {"url": "https://files.catbox.moe/p4vpzt.mp4", "titre": "C'est Une Belle Journee", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 2002},
+ {"url": "https://files.catbox.moe/xb0yk1.mp4", "titre": "Peut Etre Toi", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 2006, "dezoom": true},
+ {"url": "https://files.catbox.moe/846y3s.mp4", "titre": "Oui Mais... Non Live", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "Mylene Farmer, RedOne, Jimmy Joker", "annee": 2024},
+ {"url": "https://files.catbox.moe/qu026g.mp4", "titre": "Oui Mais... Non", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, RedOne, Jimmy Joker", "annee": 2010, "dezoom": true},
+ {"url": "https://files.catbox.moe/tfazoz.mp4", "titre": "Du Temps", "artiste": "Mylene Farmer", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 2011, "dezoom": true},
+ {"url": "https://files.catbox.moe/suhao0.mp4", "titre": "Rolling Stone", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "M.Farmer,Feder, A.Zimmerman, Q.Seguaud, P.Hoppe, K.Sawford, J.Iser, A.Hicklin", "annee": 2018, "dezoom": true},
+ {"url": "https://files.catbox.moe/h3kmfh.mp4", "titre": "Sentimentale", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "Mylene Farmer, Feder, Quentin Segaud", "annee": 2018, "dezoom": true},
+ {"url": "https://files.catbox.moe/jnss7k.mp4", "titre": "Des Larmes", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "Mylene Farmer, Mike Del Rio, LP", "annee": 2019, "dezoom": true},
+ {"url": "https://files.catbox.moe/7hvypc.mp4", "titre": "M'Effondre Live", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "Mylene Farmer, Moby", "annee": 2019, "dezoom": true},
+ {"url": "https://files.catbox.moe/lwtfvk.mp4", "titre": "L'Ame Dans L'Eau", "artiste": "Mylene Farmer", "label": "Stuffed Monkey SME France", "compositeurs": "Mylene Farmer, Jonathan Burr, Adam Richardson", "annee": 2020, "dezoom": true},
+ {"url": "https://files.catbox.moe/hdhulc.mp4", "titre": "A Tout Jamais", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "Mylene Farmer, Woodkid", "annee": 2022, "dezoom": true},
+ {"url": "https://files.catbox.moe/f3l7hy.mp4", "titre": "Rallumer Les Etoiles", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "Mylene Farmer, Moby", "annee": 2023, "dezoom": true},
+ {"url": "https://files.catbox.moe/1khoym.mp4", "titre": "Que Je Devienne... Live", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "Mylene Farmer, Woodkid", "annee": 2024},
+ {"url": "https://files.catbox.moe/r7lmfh.mp4", "titre": "C'est A Qui Le Tour", "artiste": "Mylene Farmer", "label": "Stuffed Monkey Sony Music", "compositeurs": "M.FARMER, DJ LEWIS, P.BOLLHOFF, A.ZIMMER, RAGIO", "annee": 2026, "dezoom": true},
+ {"url": "https://files.catbox.moe/32a1ze.mp4", "titre": "Les Mots", "artiste": "Mylene Farmer & Seal", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 2001},
+ {"url": "https://files.catbox.moe/y9zziu.mp4", "titre": "Regrets", "artiste": "Mylene Farmer Feat. Jean-Louis Murat", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Laurent Boutonnat", "annee": 1991},
+ {"url": "https://files.catbox.moe/1k8epm.mp4", "titre": "Stolen Car", "artiste": "Mylene Farmer Feat. Sting", "label": "Polydor Universal Music", "compositeurs": "Mylene Farmer, Sting", "annee": 2015, "dezoom": true},
+ {"url": "https://files.catbox.moe/6ukksh.mp4", "titre": "L'Amour A La Plage", "artiste": "Niagara", "label": "Polydor Universal", "compositeurs": "Muriel Laporte", "annee": 1986, "dezoom": true},
+ {"url": "https://files.catbox.moe/j3kxxs.mp4", "titre": "Katchi", "artiste": "Ofenbach", "label": "WEA Warner Music France", "compositeurs": "Nick Waterhouse, Leon Bridges", "annee": 2017, "dezoom": true},
+ {"url": "https://files.catbox.moe/zu88ga.mp4", "titre": "Cheerleader (Felix Jaehn Remix)", "artiste": "Omi", "label": "Smart Sony BMG", "compositeurs": "O.S.Pasley, C.Dillon, M.Bradford, R.Dillon", "annee": 2015, "dezoom": true},
+ {"url": "https://files.catbox.moe/bnok5p.mp4", "titre": "I Ain't Worried", "artiste": "OneRepublic", "label": "Polydor Universal Music", "compositeurs": "R.Tedder, B.Kutzle, T.Spry, J.Eriksson, P.Moren, B.Yttling", "annee": 2022},
+ {"url": "https://files.catbox.moe/rl3h7w.mp4", "titre": "Enola Gay", "artiste": "Orchestral Manoeuvres In The Dark", "label": "Virgin Virgin", "compositeurs": "Andy McCluskey", "annee": 1980},
+ {"url": "https://files.catbox.moe/0otqq6.mp4", "titre": "Forget Me Nots", "artiste": "Patrice Rushen", "label": "WEA Warner Music", "compositeurs": "Patrice Rushen, Freddie Washington, Terri McFaddin", "annee": 1982, "dezoom": true},
+ {"url": "https://files.catbox.moe/d77cwo.mp4", "titre": "Happy", "artiste": "Pharrell Williams", "label": "Columbia Sony Music", "compositeurs": "Pharrell Williams", "annee": 2013},
+ {"url": "https://files.catbox.moe/ym004x.mp4", "titre": "In The Air Tonight", "artiste": "Phil Collins", "label": "Atlantic Warner Music France", "compositeurs": "Phil Collins", "annee": 1981},
+ {"url": "https://files.catbox.moe/ll1v0v.mp4", "titre": "Another Day In Paradise", "artiste": "Phil Collins", "label": "Atlantic Warner Music France", "compositeurs": "Phil Collins", "annee": 1989},
+ {"url": "https://files.catbox.moe/3ppj7n.mp4", "titre": "Easy Lover", "artiste": "Philip Bailey & Phil Collins", "label": "Columbia SME France", "compositeurs": "Philip Bailey, Phil Collins, Nathan East", "annee": 1984, "dezoom": true},
+ {"url": "https://files.catbox.moe/e119oy.mp4", "titre": "Another Brick In The Wall", "artiste": "Pink Floyd", "label": "Harvest Universal Music", "compositeurs": "Roger Waters", "annee": 1979},
+ {"url": "https://files.catbox.moe/l1qls0.mp4", "titre": "Purple Rain", "artiste": "Prince & The Revolution", "label": "Warner Warner Music France", "compositeurs": "Prince", "annee": 1984, "dezoom": true},
+ {"url": "https://files.catbox.moe/1yh29z.mp4", "titre": "Under Pressure", "artiste": "Queen Feat. David Bowie", "label": "Capitol EMI Music France", "compositeurs": "Queen, David Bowie", "annee": 1981},
+ {"url": "https://files.catbox.moe/6h4epk.mp4", "titre": "Bohemian Rhapsody", "artiste": "Queen", "label": "Capitol EMI Music France", "compositeurs": "Freddie Mercury", "annee": 1975},
+ {"url": "https://files.catbox.moe/1p34go.mp4", "titre": "Don't Stop Me Now", "artiste": "Queen", "label": "Capitol EMI Music France", "compositeurs": "Freddie Mercury", "annee": 1979},
+ {"url": "https://files.catbox.moe/qzil55.mp4", "titre": "Another One Bites The Dust", "artiste": "Queen", "label": "Capitol EMI Music France", "compositeurs": "John Deacon", "annee": 1980},
+ {"url": "https://files.catbox.moe/to0i1a.mp4", "titre": "Radio Ga Ga", "artiste": "Queen", "label": "Capitol EMI Music France", "compositeurs": "Roger Taylor", "annee": 1984},
+ {"url": "https://files.catbox.moe/j1rcw5.mp4", "titre": "I Want To Break Free", "artiste": "Queen", "label": "Capitol EMI Music France", "compositeurs": "John Deacon", "annee": 1984},
+ {"url": "https://files.catbox.moe/ueqa66.mp4", "titre": "A Kind Of Magic", "artiste": "Queen", "label": "Capitol EMI Music France", "compositeurs": "Queen", "annee": 1986},
+ {"url": "https://files.catbox.moe/eychdf.mp4", "titre": "The Show Must Go On", "artiste": "Queen", "label": "Capitol EMI Music France", "compositeurs": "Brian May", "annee": 1991},
+ {"url": "https://files.catbox.moe/emk0iu.mp4", "titre": "Ghostbusters", "artiste": "Ray Parker Jr.", "label": "SME France Sony Music", "compositeurs": "Ray Parker Jr.", "annee": 1984, "dezoom": true},
+ {"url": "https://files.catbox.moe/df6zze.mp4", "titre": "Mistral Gagnant", "artiste": "Renaud", "label": "Virgin Records Universal Music", "compositeurs": "Renaud Sechan", "annee": 1985},
+ {"url": "https://files.catbox.moe/aed9jg.mp4", "titre": "Right Here Waiting", "artiste": "Richard Marx", "label": "EMI Universal Music / Capitol Universal Music", "compositeurs": "Richard Marx", "annee": 1989},
+ {"url": "https://files.catbox.moe/6ky8k0.mp4", "titre": "Never Gonna Give You Up", "artiste": "Rick Astley", "label": "RCA Music Group Sony BMG", "compositeurs": "Mike Stock, Matt Aitken, Pete Waterman", "annee": 1987},
+ {"url": "https://files.catbox.moe/p0api2.mp4", "titre": "We Found Love", "artiste": "Rihanna Feat. Calvin Harris", "label": "Barclay Universal Music", "compositeurs": "Calvin Harris", "annee": 2011},
+ {"url": "https://files.catbox.moe/e35r43.mp4", "titre": "Somebody's Watching Me", "artiste": "Rockwell", "label": "Motown Universal", "compositeurs": "Rockwell", "annee": 1984},
+ {"url": "https://files.catbox.moe/kq4176.mp4", "titre": "Da Ya Think I'M Sexy", "artiste": "Rod Stewart", "label": "Warner Warner Music France", "compositeurs": "Rod Stewart, Carmine Appice, Duane Hitchings", "annee": 1978},
+ {"url": "https://files.catbox.moe/pckti2.mp4", "titre": "La Fama", "artiste": "Rosalia Feat. The Weeknd", "label": "Columbia Sony Music", "compositeurs": "Rosalia, A.Tesfaye, A.Feeney, M.Masis, A.Ramirez, P.Diaz-Reixa, D.Rodriguez, D.Wiggins, N.Goldstein", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/me3xhk.mp4", "titre": "Manchild", "artiste": "Sabrina Carpenter", "label": "One Records / Polydor Universal Music", "compositeurs": "Sabrina Carpenter, Amy Allen, Jack Antonoff", "annee": 2025, "dezoom": true},
+ {"url": "https://files.catbox.moe/7yzurh.mp4", "titre": "Espresso", "artiste": "Sabrina Carpenter", "label": "Island Universal Music", "compositeurs": "S.Carpenter, J.Bunetta, A.Allen, S.Jones", "annee": 2024},
+ {"url": "https://files.catbox.moe/hbnmy9.mp4", "titre": "Smooth Operator", "artiste": "Sade", "label": "Epic Records Sony Music", "compositeurs": "Sade Adu, Ray St. John", "annee": 1984},
+ {"url": "https://files.catbox.moe/d8jd7q.mp4", "titre": "Zoo", "artiste": "Shakira", "label": "Universal Universal Music", "compositeurs": "Shakira, Ed Sheeran, Blake Slatkin", "annee": 2025},
+ {"url": "https://files.catbox.moe/40okcu.mp4", "titre": "Man! I Feel Like A Woman!", "artiste": "Shania Twain", "label": "Mercury Universal Music", "compositeurs": "Shania Twain, Robert John Mutt Lange", "annee": 1999},
+ {"url": "https://files.catbox.moe/kz10dj.mp4", "titre": "Skate", "artiste": "Silk Sonic", "label": "WEA Warner Music France", "compositeurs": "B.Mars, B.Anderson, D.Emile II, J.Fauntleroy, D.Degalle, JD Beck", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/fjqwro.mp4", "titre": "Don't You (Forget About Me)", "artiste": "Simple Minds", "label": "Virgin Virgin", "compositeurs": "Simple Minds", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/22h3b7.mp4", "titre": "Money's Too Tight To Mention", "artiste": "Simply Red", "label": "Elektra Warner Music France", "compositeurs": "John Valentine, William Valentine", "annee": 1985},
+ {"url": "https://files.catbox.moe/389shd.mp4", "titre": "Something Got Me Started", "artiste": "Simply Red", "label": "Warner Warner Music France", "compositeurs": "Mick Hucknall, Fritz McIntyre", "annee": 1991},
+ {"url": "https://files.catbox.moe/0lqjtd.mp4", "titre": "Stars", "artiste": "Simply Red", "label": "Warner Warner Music France", "compositeurs": "Mick Hucknall", "annee": 1991},
+ {"url": "https://files.catbox.moe/llr739.mp4", "titre": "Nothing Compares 2 U", "artiste": "Sinead O'Connor", "label": "EMI Music EMI Music", "compositeurs": "Prince", "annee": 1990,"dezoom": true},
+ {"url": "https://files.catbox.moe/k35vyh.mp4", "titre": "Rhythm Is A Dancer", "artiste": "Snap!", "label": "BMG France Sony BMG", "compositeurs": "Benito Benitez, John Virgo Garrett III, Thea Austin", "annee": 1992, "dezoom": true},
+ {"url": "https://files.catbox.moe/gdhklt.mp4", "titre": "Murder On The Dancefloor", "artiste": "Sophie Ellis-Bextor", "label": "Polydor Universal Music", "compositeurs": "Gregg Alexander, Sophie Ellis-Bextor", "annee": 2002},
+ {"url": "https://files.catbox.moe/jonolb.mp4", "titre": "Hiro", "artiste": "Soprano", "label": "EMI Music EMI Music France", "compositeurs": "Soprano, Skalp", "annee": 2010},
+ {"url": "https://files.catbox.moe/wya6sj.mp4", "titre": "Cosmo", "artiste": "Soprano", "label": "Parlophone Warner Music France", "compositeurs": "Soprano, Mej, Houss, Zaho, Da Silva, F.Savio", "annee": 2014},
+ {"url": "https://files.catbox.moe/dtaraa.mp4", "titre": "Clown", "artiste": "Soprano", "label": "Parlophone Warner Music France", "compositeurs": "Soprano, Da Silva, Fred Savio", "annee": 2015},
+ {"url": "https://files.catbox.moe/u0z563.mp4", "titre": "En Feu", "artiste": "Soprano", "label": "Parlophone Warner Music France", "compositeurs": "Soprano, Djaresma, Mej", "annee": 2016},
+ {"url": "https://files.catbox.moe/vn4i2s.mp4", "titre": "Roule", "artiste": "Soprano", "label": "Parlophone Warner Music France", "compositeurs": "Soprano, Djaresma", "annee": 2017},
+ {"url": "https://files.catbox.moe/vkcrp6.mp4", "titre": "Cœurdonnier", "artiste": "Soprano", "label": "Parlophone Warner Music France", "compositeurs": "Soprano, Felipe Saldivia, Fred Savio", "annee": 2017},
+ {"url": "https://files.catbox.moe/gzrlp9.mp4", "titre": "A Nos Heros Du Quotidien", "artiste": "Soprano", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, P3GASE", "annee": 2019},
+ {"url": "https://files.catbox.moe/0ti43y.mp4", "titre": "Ninja", "artiste": "Soprano", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, Meryl", "annee": 2020},
+ {"url": "https://files.catbox.moe/dzi8y8.mp4", "titre": "Pres Des Etoiles", "artiste": "Soprano", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, Djaresma", "annee": 2021},
+ {"url": "https://files.catbox.moe/n0suuk.mp4", "titre": "NKOTB", "artiste": "Soprano", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, Djaresma", "annee": 2021},
+ {"url": "https://files.catbox.moe/rdgojh.mp4", "titre": "Forrest", "artiste": "Soprano", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, P3GASE", "annee": 2021},
+ {"url": "https://files.catbox.moe/snh0j9.mp4", "titre": "Dingue", "artiste": "Soprano", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, Djaresma", "annee": 2021},
+ {"url": "https://files.catbox.moe/ljcjy8.mp4", "titre": "3615 Bonheur", "artiste": "Soprano", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, Djaresma", "annee": 2022},
+ {"url": "https://files.catbox.moe/bhsk9m.mp4", "titre": "Le Coach", "artiste": "Soprano Feat. Vincenzo", "label": "Rec 118 Warner Music France", "compositeurs": "Soprano, Vincenzo, Djaresma", "annee": 2019},
+ {"url": "https://files.catbox.moe/lwm17l.mp4", "titre": "Wannabe", "artiste": "Spice Girls", "label": "Virgin EMI Music France", "compositeurs": "Spice Girls", "annee": 1996},
+ {"url": "https://files.catbox.moe/u9pkul.mp4", "titre": "Four To The Floor (Thin White Duke Remix)", "artiste": "Starsailor", "label": "Capitol EMI Music France", "compositeurs": "Starsailor", "annee": 2004},
+ {"url": "https://files.catbox.moe/y9mwfn.mp4", "titre": "Part-Time Lover", "artiste": "Stevie Wonder", "label": "Tamla Universal Music", "compositeurs": "Stevie Wonder", "annee": 1985},
+ {"url": "https://files.catbox.moe/zevpa1.mp4", "titre": "It's Probably Me", "artiste": "Sting & Eric Clapton", "label": "Polydor Universal Music", "compositeurs": "Sting, E.Clapton, M.Kamen, D.Sanborn", "annee": 1992},
+ {"url": "https://files.catbox.moe/1qddim.mp4", "titre": "Englishman In New York", "artiste": "Sting", "label": "Polydor Universal Music", "compositeurs": "Sting", "annee": 1988},
+ {"url": "https://files.catbox.moe/z4srro.mp4", "titre": "Fields Of Gold", "artiste": "Sting", "label": "Polydor Universal Music", "compositeurs": "Sting", "annee": 1993},
+ {"url": "https://files.catbox.moe/88q001.mp4", "titre": "Starlight", "artiste": "Supermen Lovers", "label": "RCA-Arista Sony BMG", "compositeurs": "Guillaume Atlan, Mani Hoffman", "annee": 2001},
+ {"url": "https://files.catbox.moe/p1f855.mp4", "titre": "Eye Of The Tiger", "artiste": "Survivor", "label": "Columbia Sony Music", "compositeurs": "Frankie Sullivan, Jim Peterik", "annee": 1982,"dezoom": true},
+ {"url": "https://files.catbox.moe/zb2uho.mp4", "titre": "Moth To A Flame", "artiste": "Swedish House Mafia Feat. The Weeknd", "label": "Island Def Jam Universal Music", "compositeurs": "A.Hedfors, S.Angello, S.Ingrosso, A.Tesfaye, C.Nordstrom", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/2ubcsf.mp4", "titre": "Shout", "artiste": "Tears For Fears", "label": "Mercury Universal Music", "compositeurs": "Roland Orzabal, Ian Stanley", "annee": 1984},
+ {"url": "https://files.catbox.moe/wi2sqp.mp4", "titre": "Everybody Wants To Rule The World", "artiste": "Tears For Fears", "label": "Mercury Universal Music", "compositeurs": "Roland Orzabal, Ian Stanley", "annee": 1985},
+ {"url": "https://files.catbox.moe/h1myhn.mp4", "titre": "Pump Up The Jam", "artiste": "Technotronic", "label": "Off The Beat Sony Music", "compositeurs": "Manuela Kamosi, Thomas De Quincey", "annee": 1989},
+ {"url": "https://files.catbox.moe/p66bgz.mp4", "titre": "Ça C'Est Vraiment Toi", "artiste": "TELEPHONE", "label": "Warner Warner Music France", "compositeurs": "J-L.Aubert, L.Bertignac, R.Kolinka, C.Marienneau", "annee": 1982, "dezoom": true},
+ {"url": "https://files.catbox.moe/0cvxnb.mp4", "titre": "Un Autre Monde", "artiste": "TELEPHONE", "label": "Parlophone Warner Music", "compositeurs": "TELEPHONE, Jean Louis Aubert", "annee": 1984, "dezoom": true},
+ {"url": "https://files.catbox.moe/lnuvjf.mp4", "titre": "I Don't Want A Lover", "artiste": "Texas", "label": "Mercury Universal Music", "compositeurs": "Johnny McElhone, Sharleen Spiteri", "annee": 1989, "dezoom": true},
+ {"url": "https://files.catbox.moe/jr4m0x.mp4", "titre": "I Gotta Feeling", "artiste": "The Black Eyed Peas", "label": "Polydor Universal Music", "compositeurs": "William Adams, Stacy Ferguson, Jaime Gomez, Allan Pineda", "annee": 2009},
+ {"url": "https://files.catbox.moe/fn8uba.mp4", "titre": "Something Just Like This", "artiste": "The Chainsmokers & Coldplay", "label": "Columbia Sony Music", "compositeurs": "A.Taggart, G.Berryman, J.Buckland, W.Champion, C.Martin, The Chainsmokers", "annee": 2017},
+ {"url": "https://files.catbox.moe/k4ieuw.mp4", "titre": "Video Killed The Radio Star", "artiste": "The Buggles", "label": "Island Universal Music", "compositeurs": "Trevor Horn, Geoff Downes, Bruce Woolley", "annee": 1979},
+ {"url": "https://files.catbox.moe/l5thui.mp4", "titre": "Heavy Cross", "artiste": "The Gossip", "label": "Columbia Sony BMG", "compositeurs": "Beth Ditto, Hannah Blilie", "annee": 2009},
+ {"url": "https://files.catbox.moe/0tadrw.mp4", "titre": "Don't You Want Me", "artiste": "The Human League", "label": "Virgin Records Universal Music", "compositeurs": "Jo Callis, Philip Oakey, Philip Adrian Wright", "annee": 1981},
+ {"url": "https://files.catbox.moe/oblqxx.mp4", "titre": "Blame It On The Boogie", "artiste": "The Jacksons", "label": "Jivepic Sony BMG", "compositeurs": "M.Jackson, D.Jackson, E.Krohn, H.Kampschroer", "annee": 1978},
+ {"url": "https://files.catbox.moe/pgg24i.mp4", "titre": "Can You Feel It", "artiste": "The Jacksons", "label": "Jivepic Sony BMG", "compositeurs": "Michael Jackson, Jackie Jackson", "annee": 1980},
+ {"url": "https://files.catbox.moe/9himxc.mp4", "titre": "I'm So Excited", "artiste": "The Pointer Sisters", "label": "Planet Sony Music", "compositeurs": "A.Pointer, J.Pointer, R.Pointer, T.Lawrence", "annee": 1982},
+ {"url": "https://files.catbox.moe/q5qsc5.mp4", "titre": "Walking On The Moon", "artiste": "The Police", "label": "Polydor Universal Music", "compositeurs": "Sting", "annee": 1979},
+ {"url": "https://files.catbox.moe/g8mbe7.mp4", "titre": "Every Breath You Take", "artiste": "The Police", "label": "Polydor Universal Music", "compositeurs": "Sting", "annee": 1983},
+ {"url": "https://files.catbox.moe/9kdvn3.mp4", "titre": "I'll Be There For You", "artiste": "The Rembrandts", "label": "EastWest Warner Music France", "compositeurs": "D.Crane, M.Kauffman, M.Skloff, A.Willis, P.Solem, D.Wilde", "annee": 1995},
+ {"url": "https://files.catbox.moe/rt9mwj.mp4", "titre": "It's Raining Men", "artiste": "The Weather Girls", "label": "Columbia Sony Music", "compositeurs": "Paul Jabara, Paul Shaffer", "annee": 1982},
+ {"url": "https://files.catbox.moe/5ovfwv.mp4", "titre": "Can't Feel My Face", "artiste": "The Weeknd", "label": "Def Jam France Universal Music", "compositeurs": "A.Tesfaye, A.Payami, S.Kotecha, M.Martin, P.Svensson", "annee": 2015, "dezoom": true},
+ {"url": "https://files.catbox.moe/srn8gj.mp4", "titre": "Earned It", "artiste": "The Weeknd", "label": "Def Jam France Universal Music", "compositeurs": "A.Tesfaye, A.Balshe, S.Moccio, J.Quenneville", "annee": 2015, "dezoom": true},
+ {"url": "https://files.catbox.moe/jc8idb.mp4", "titre": "Blinding Lights", "artiste": "The Weeknd", "label": "Island Def Jam Universal Music", "compositeurs": "A.Tesfaye, A.Balshe, J.Quenneville, M.Martin, O.Holter", "annee": 2020, "dezoom": true},
+ {"url": "https://files.catbox.moe/gzsplt.mp4", "titre": "Take My Breath", "artiste": "The Weeknd", "label": "Island Def Jam Universal Music", "compositeurs": "A.Tesfaye, A.Balshe, M.Martin, O.Holter", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/d4rqgy.mp4", "titre": "Save Your Tears", "artiste": "The Weeknd", "label": "Island Def Jam Universal Music", "compositeurs": "A.Tesfaye, A.Balshe, J.Quenneville, M.Martin, O.Holter", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/xvvwa4.mp4", "titre": "Sacrifice", "artiste": "The Weeknd", "label": "Island Def Jam Universal Music", "compositeurs": "T.Weeknd, M.Martin, O.Holter, A.Hedfors, S.Angello, S.Ingrosso, C.Nordstrom, K.McCord", "annee": 2022, "dezoom": true},
+ {"url": "https://files.catbox.moe/tloc0t.mp4", "titre": "Save Your Tears", "artiste": "The Weeknd Feat. Ariana Grande", "label": "Island Def Jam Universal Music", "compositeurs": "A.Tesfaye, A.Balshe, J.Quenneville, M.Martin, O.Holter, A.Grande", "annee": 2021, "dezoom": true},
+ {"url": "https://files.catbox.moe/bp20fz.mp4", "titre": "Starboy", "artiste": "The Weeknd Feat. Daft Punk", "label": "Def Jam France Universal Music", "compositeurs": "A.Tesfaye, G.de Homem-Christo, T.Bangalter, M.McKinney, H.Walter", "annee": 2016, "dezoom": true},
+ {"url": "https://files.catbox.moe/w777k1.mp4", "titre": "I Feel It Coming", "artiste": "The Weeknd Feat. Daft Punk", "label": "Def Jam France Universal Music", "compositeurs": "A.Tesfaye, G.de Homem-Christo, T.Bangalter, M.McKinney, H.Walter, E.Chedeville", "annee": 2017},
+ {"url": "https://files.catbox.moe/gyzt7v.mp4", "titre": "In Your Eyes", "artiste": "The Weeknd Feat. Doja Cat", "label": "Island Def Jam Universal Music", "compositeurs": "A.Tesfaye, A.Balshe, M.Martin, O.Holter", "annee": 2020, "dezoom": true},
+ {"url": "https://files.catbox.moe/c7yw1k.mp4", "titre": "What's Love Got To Do With It", "artiste": "Tina Turner", "label": "Capitol Universal Music", "compositeurs": "Terry Britten, Graham Lyle", "annee": 1984},
+ {"url": "https://files.catbox.moe/vs6unc.mp4", "titre": "We Don't Need Another Hero", "artiste": "Tina Turner", "label": "Capitol Universal Music", "compositeurs": "Terry Britten, Graham Lyle", "annee": 1985},
+ {"url": "https://files.catbox.moe/1m2wqq.mp4", "titre": "The Best", "artiste": "Tina Turner", "label": "Capitol Universal Music", "compositeurs": "Mike Chapman, Holly Knight", "annee": 1989},
+ {"url": "https://files.catbox.moe/xdzfz4.mp4", "titre": "Dance Monkey", "artiste": "Tones And I", "label": "WEA Warner Music France", "compositeurs": "Toni Watson", "annee": 2019, "dezoom": true},
+ {"url": "https://files.catbox.moe/gck2rx.mp4", "titre": "Hold The Line", "artiste": "Toto", "label": "Columbia Sony Music", "compositeurs": "David Paich", "annee": 1978},
+ {"url": "https://files.catbox.moe/qgz0ap.mp4", "titre": "Rosanna", "artiste": "Toto", "label": "Columbia Sony Music", "compositeurs": "David Paich", "annee": 1982},
+ {"url": "https://files.catbox.moe/toivdt.mp4", "titre": "Africa", "artiste": "Toto", "label": "Columbia Sony Music", "compositeurs": "Toto", "annee": 1984, "dezoom":true},
+ {"url": "https://files.catbox.moe/0ui3oo.mp4", "titre": "Pride (In The Name Of Love)", "artiste": "U2", "label": "Island Universal Music", "compositeurs": "U2", "annee": 1984, "dezoom":true},
+ {"url": "https://files.catbox.moe/hf1f46.mp4", "titre": "I Still Haven't Found What I'M Looking For", "artiste": "U2", "label": "A.Z. Universal Music", "compositeurs": "U2", "annee": 1987, "dezoom":true},
+ {"url": "https://files.catbox.moe/u8j65q.mp4", "titre": "With Or Without You", "artiste": "U2", "label": "A.Z. Universal Music", "compositeurs": "U2", "annee": 1987, "dezoom":true},
+ {"url": "https://files.catbox.moe/4c8m0s.mp4", "titre": "Kingston Town", "artiste": "UB40", "label": "One Records / Polydor Universal Music", "compositeurs": "Kentrick Patrick", "annee": 1989, "dezoom":true},
+ {"url": "https://files.catbox.moe/f6zcrj.mp4", "titre": "We Are The World", "artiste": "USA For Africa", "label": "Columbia Sony BMG", "compositeurs": "Michael Jackson, Lionel Richie", "annee": 1985, "dezoom": true},
+ {"url": "https://files.catbox.moe/3suyc9.mp4", "titre": "Jump", "artiste": "Van Halen", "label": "Warner Warner Music France", "compositeurs": "E.Van Halen, A.Van Halen, M.Anthony, D.Lee Roth", "annee": 1983},
+ {"url": "https://files.catbox.moe/1wjke7.mp4", "titre": "Joe Le Taxi", "artiste": "Vanessa Paradis", "label": "Barclay Universal Music", "compositeurs": "Etienne Roda-Gil, Franck Langolff", "annee": 1987},
+ {"url": "https://files.catbox.moe/eb7ssq.mp4", "titre": "La Seine", "artiste": "Vanessa Paradis & M", "label": "Europa Corp", "compositeurs": "M", "annee": 2011},
+ {"url": "https://files.catbox.moe/oifrle.mp4", "titre": "YMCA", "artiste": "Village People", "label": "Casablanca Universal Music", "compositeurs": "Jacques Morali, Henri Belolo, Victor Willis", "annee": 1978},
+ {"url": "https://files.catbox.moe/dvwd57.mp4", "titre": "Fade To Grey", "artiste": "Visage", "label": "Barclay Universal Music", "compositeurs": "Billy Currie, Chris Payne, Midge Ure", "annee": 1980},
+ {"url": "https://files.catbox.moe/yyp68i.mp4", "titre": "Alane", "artiste": "Wes", "label": "SME France Sony Music", "compositeurs": "Wes Madiko", "annee": 1997, "dezoom": true},
+ {"url": "https://files.catbox.moe/xhssqv.mp4", "titre": "Everything She Wants", "artiste": "Wham!", "label": "Jivepic Sony BMG", "compositeurs": "George Michael", "annee": 1984},
+ {"url": "https://files.catbox.moe/49u5cf.mp4", "titre": "Wake Me Up Before You Go-Go", "artiste": "Wham!", "label": "Jivepic Sony BMG", "compositeurs": "George Michael", "annee": 1984},
+ {"url": "https://files.catbox.moe/85sr8e.mp4", "titre": "Last Christmas", "artiste": "Wham!", "label": "Jivepic Sony BMG", "compositeurs": "George Michael", "annee": 1984},
+ {"url": "https://files.catbox.moe/p5w8zg.mp4", "titre": "Saving All My Love For You", "artiste": "Whitney Houston", "label": "RCA Music Group Sony BMG", "compositeurs": "Michael Masser, Gerry Goffin", "annee": 1985},
+ {"url": "https://files.catbox.moe/11uznh.mp4", "titre": "I Wanna Dance With Somebody", "artiste": "Whitney Houston", "label": "RCA Music Group Sony BMG", "compositeurs": "George Merrill, Shannon Rubicam", "annee": 1987},
+ {"url": "https://files.catbox.moe/0he17y.mp4", "titre": "I Will Always Love You", "artiste": "Whitney Houston", "label": "RCA Music Group Sony BMG", "compositeurs": "Dolly Parton", "annee": 1992},
+ {"url": "https://files.catbox.moe/ah540n.mp4", "titre": "I'm Every Woman", "artiste": "Whitney Houston", "label": "RCA Music Group Sony BMG", "compositeurs": "Nickolas Ashford, Valerie Simpson", "annee": 1993},
+ {"url": "https://files.catbox.moe/4ucd7o.mp4", "titre": "It's Not Right But It's Okay", "artiste": "Whitney Houston", "label": "RCA Music Group Sony BMG", "compositeurs": "L.Daniels, R.Jerkins, F.Jerkins III, I.Phillips, T.Estes", "annee": 1999},
+ {"url": "https://files.catbox.moe/cd3ums.mp4", "titre": "Scream And Shout", "artiste": "Will I Am Feat. Britney Spears", "label": "Polydor Universal Music", "compositeurs": "William Adams, Jean Baptiste, Jef Martens", "annee": 2012, "dezoom": true},
+ {"url": "https://files.catbox.moe/gsm9sf.mp4", "titre": "Don't Go", "artiste": "Yazoo", "label": "RCA Group Sony BMG", "compositeurs": "Vince Clark", "annee": 1982},
+ {"url": "https://files.catbox.moe/dqc50l.mp4", "titre": "Je Suis Un Homme", "artiste": "Zazie", "label": "Mercury Universal Music", "compositeurs": "Zazie, Jean-Pierre Pilot, Philippe Paradis", "annee": 2007},
+ {"url": "https://files.catbox.moe/n3bhnj.mp4", "titre": "Maldon", "artiste": "Zouk Machine", "label": "Ariola Sony Music", "compositeurs": "Guy Houllier, Yves Honore", "annee": 1990},
+];
+
+let playlist = [...playlistSource];
+let player = null;   // vidéo en cours (créée à la demande, voir plus bas)
+let currentIndex = 0;
+
+function shuffle(array) {
+  for (let i = array.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [array[i], array[j]] = [array[j], array[i]];
+  }
+}
+shuffle(playlist);
+
+function initPlaylist() {
+  currentIndex = 0;
+  loadVideo(currentIndex);
+}
+
+/* ══════════════════════════════════════
+   PRÉCHARGEMENT DE TOUS LES CLIPS
+   Chaque clip a sa propre <video> cachée, déjà chargée : au clic il démarre aussitôt.
+══════════════════════════════════════ */
+const PRELOAD_MAX      = 300;  // nb max de clips gardés prêts (mets 9999 pour « tous », au prix de la mémoire)
+const PRELOAD_FULL     = 30;   // les N premiers sont chargés en entier (début de vidéo), les autres en « metadata »
+const PRELOAD_PARALLEL = 2;    // téléchargements simultanés en tâche de fond
+const pool = new Map();        // url -> <video>   (le plus récemment utilisé en dernier)
+let warmQueue = [], warmRunning = 0, warmStarted = false;
+
+function makePv() {
+  const v = document.createElement('video');
+  v.className = 'pv';
+  v.playsInline = true; v.controls = false; v.muted = true;
+  v.addEventListener('ended', onEnded);
+  v.addEventListener('timeupdate', onTimeUpdate);
+  v.addEventListener('error', () => { if (v === player) caler(true); });
+  document.body.insertBefore(v, document.getElementById('tvFrame'));
+  return v;
+}
+
+function attachSrc(v, url) {
+  if (window.Hls && Hls.isSupported() && url.includes('.m3u8')) {
+    v._hls = new Hls(); v._hls.loadSource(url); v._hls.attachMedia(v);
+  } else {
+    v.src = url;
+  }
+}
+
+function dropEl(url) {
+  const v = pool.get(url);
+  if (!v) return;
+  pool.delete(url);
+  if (v._hls) v._hls.destroy();
+  v.pause(); v.removeAttribute('src'); v.load(); v.remove();
+}
+
+/* Renvoie la <video> d'un clip (la crée et la charge si besoin) */
+function getEl(url, preload) {
+  let v = pool.get(url);
+  if (!v) {
+    v = makePv(); v._url = url;
+    v.preload = preload || 'auto';
+    attachSrc(v, url);
+  } else if (preload === 'auto' && v.preload !== 'auto') {
+    v.preload = 'auto';
+  }
+  pool.delete(url); pool.set(url, v);       // marque comme récemment utilisé
+  for (const u of pool.keys()) {            // fait de la place si trop de clips
+    if (pool.size <= PRELOAD_MAX) break;
+    if (pool.get(u) !== player && u !== url) dropEl(u);
+  }
+  return v;
+}
+
+/* Charge en entier le début d'un clip précis */
+function boost(url) {
+  if (url) getEl(url, 'auto');
+}
+
+/* Les 2 clips suivants sont toujours chargés à fond */
+function boostNext() {
+  if (playlist.length < 2) return;
+  if (currentIndex + 1 >= playlist.length) {
+    const cur = playlist[currentIndex];
+    const rest = playlist.filter((_, k) => k !== currentIndex);
+    shuffle(rest);
+    playlist.splice(0, playlist.length, cur, ...rest);
+    currentIndex = 0;
+  }
+  for (let k = 1; k <= 2; k++) { const n = playlist[currentIndex + k]; if (n) boost(n.url); }
+}
+
+/* Tâche de fond : prépare tous les autres clips, les plus proches dans la liste d'abord */
+function warmAll() {
+  warmQueue = [];
+  for (let k = 1; k < playlist.length; k++) warmQueue.push(playlist[(currentIndex + k) % playlist.length].url);
+  pump();
+}
+function pump() {
+  while (warmRunning < PRELOAD_PARALLEL && warmQueue.length) {
+    const url = warmQueue.shift();
+    if (pool.has(url)) continue;
+    if (pool.size >= PRELOAD_MAX) { warmQueue = []; return; }
+    const full = pool.size < PRELOAD_FULL;
+    const v = getEl(url, full ? 'auto' : 'metadata');
+    warmRunning++;
+    let done = false;
+    const finish = () => { if (done) return; done = true; warmRunning--; pump(); };
+    v.addEventListener(full ? 'canplaythrough' : 'loadedmetadata', finish, { once: true });
+    v.addEventListener('error', finish, { once: true });
+    setTimeout(finish, 15000);
+  }
+}
+
+/* ══════════ CONCERT ÉVÉNEMENT : 24 décembre 2026, 18:00:00 → 20:02:05 (heure de Paris) ══════════ */
+const CONCERT_DEBUT = Date.parse('2026-12-24T18:00:00+01:00');
+const CONCERT_FIN   = Date.parse('2026-12-24T20:02:05+01:00');
+const CONCERT_AVANT_FIN = 121;   // 2 min 01 : retour du lower third, pour ce concert uniquement
+const CONCERT = {
+  url: "https://stream.mux.com/Dt5CoIoe600LViacrY8vNIX9PfnsMyRMEyH1pNkedxc4.m3u8",
+  titre: "Michael Jackson Live In Bucharest The Dangerous Tour",
+  artiste: "Michael Jackson", label: "", compositeurs: "", annee: "",
+  dezoom: true, concert: true
+};
+let concertLance = false, concertTermine = false, concertEssai = 0;
+
+/* ══════════ SPÉCIALE MICHAEL JACKSON : après le concert, jusqu'au 25 décembre 00:00 ══════════ */
+const SPECIALE_FIN = Date.parse('2026-12-25T00:00:00+01:00');  // après : plus de logo MJ ni de jingle
+const LOGO_MJ       = "https://files.catbox.moe/39g6qr.PNG";
+const LOGO_SPECIALE = "https://files.catbox.moe/inzz4p.png";
+new Image().src = LOGO_SPECIALE;
+/* Ordre de diffusion (identifiants catbox) */
+const ORDRE_SPECIALE = [
+  'zxpxs6','if6ndn','vygkfg','oblqxx','11ousc','pwsw1x','ukqe81','rdr43a','x5zkxn','f6zcrj',
+  'q4w9y9','1ombj0','5f197z','ae3cr9','u8bbo8','lof41x','wqj65w','qjqqvp','p4auju','zq0z2a',
+  'ftxa98','t79ksg','i2t4jn','asxwow','q4ynxd','ra3os7','n147xz','io7qvb','soyq75','whnz8i',
+  'df0xtv','k93lo1','u402jm','988x14','pnz4sw','5xoz0m','pdx3nb','sr456s','wb0kyp','m3u7fz'
+];
+/* Nouveaux liens fournis pour la spéciale : identifiant -> titre de la playlist */
+const LIENS_SPECIALE = {
+  '11ousc': 'Can You Feel It', 'q4w9y9': 'Bad', '1ombj0': 'The Way You Make Me Feel', '5f197z': 'Smooth Criminal',
+  'wqj65w': 'Black Or White', 'qjqqvp': 'Remember The Time', 'rdr43a': 'Thriller'
+};
+let listeSpeciale = null;
+function speciale() {
+  if (listeSpeciale) return listeSpeciale;
+  const clips = ORDRE_SPECIALE.map(id => {
+    const titre = LIENS_SPECIALE[id];
+    const x = playlistSource.find(c => titre ? c.titre === titre : c.url.includes('/' + id + '.'));
+    return { ...x, url: `https://files.catbox.moe/${id}.mp4`, speciale: true };
+  });
+  const tour = clips.flatMap(c => [c, JINGLE_MJ]);
+  return (listeSpeciale = [...tour, ...tour, ...tour]);   // reprend au début s'il reste du temps
+}
+
+/* Logo à l'opposé de l'horloge */
+function majLogo(item) {
+  if (!item) return;
+  const img = document.getElementById('promoMJ');
+  const visible = !!item.speciale || (estMJ(item) && Date.now() < SPECIALE_FIN);
+  const src = item.speciale ? LOGO_SPECIALE : LOGO_MJ;
+  if (visible && img.getAttribute('src') !== src) img.setAttribute('src', src);
+  document.body.classList.toggle('mode-mj', visible);
+}
+const concertALAntenne = () => !concertTermine && Date.now() >= CONCERT_DEBUT && Date.now() < CONCERT_FIN;
+
+/* Lance le concert là où il en est (un spectateur en retard le rejoint en cours) */
+function diffuserConcert() {
+  let offset = (Date.now() - CONCERT_DEBUT) / 1000;
+  if (offset <= 5) offset = 0;
+  concertLance = true;
+  concertEssai = Date.now();
+  onAir = { key: 'concert', i: 0 };
+  playlist = [CONCERT, ...playlistSource];
+  currentIndex = 0;
+  activate(getEl(CONCERT.url, 'auto'), CONCERT, offset);
+}
+
+/* Renvoie true si le concert gère l'antenne (la programmation normale attend) */
+function gererConcert(fini) {
+  // préchargement dans la minute qui précède
+  const avant = CONCERT_DEBUT - Date.now();
+  if (avant > 0 && avant <= 60000) getEl(CONCERT.url, 'auto');
+
+  if (onAir && player && player._url === CONCERT.url) {
+    if (player.ended) {                       // fin du concert : jingle, puis programmation normale
+      concertTermine = true;
+      onAir = { key: 'apres-concert', i: 0 };
+      playlist = [JINGLE_MJ];
+      currentIndex = 0;
+      activate(getEl(JINGLE_MJ.url, 'auto'), JINGLE_MJ);
+      return true;
+    }
+    if (!concertALAntenne()) return false;    // léger retard après 20:02:05 : on le laisse finir
+    if ((fini || player.error) && Date.now() - concertEssai > 10000) {  // flux bloqué : on le recharge
+      dropEl(CONCERT.url);
+      diffuserConcert();
+    }
+    return true;
+  }
+  if (!concertALAntenne()) return false;
+  // à 18h00 pile on coupe le clip en cours ; ensuite, un titre choisi à la recherche peut finir
+  if (!concertLance || fini || !onAir || player.ended) diffuserConcert();
+  return true;
+}
+
+/* ══════════ CHAÎNE TV EN DIRECT (heure de Paris) ══════════ */
+/* Programmes à heure fixe : "HH:MM": "titre exact de la playlist" */
+const PROGRAMME = {
+  // aucun programme fixe. Exemple pour en ajouter un : "HH:MM": "titre exact",
+};
+/* Jingle diffusé systématiquement juste après un titre de Michael Jackson */
+const JINGLE_MJ = { url: "https://files.catbox.moe/lcrm6z.mp4", titre: "Jingle", artiste: "", label: "", compositeurs: "", annee: "", jingle: true };
+/* Titres « Michael Jackson » : image + jingle (Michael Jackson, 3T Feat. Michael Jackson, The Jacksons, USA For Africa) */
+const estMJ = x => !x.jingle && /michael jackson|the jacksons|usa for africa/i.test(x.artiste || '');
+const JINGLES = [], SONGS_BETWEEN_JINGLES = 2; // pas de jingles dans cette version
+const durees = new Map();   // url -> durée en secondes
+let onAir = null;           // { key, i } : ce qui passe à l'antenne
+
+function parisNow() {
+  const d = new Date();
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(d);
+  const g = t => p.find(x => x.type === t).value;
+  return { jour: `${g('year')}-${g('month')}-${g('day')}`,
+           s: +g('hour') * 3600 + +g('minute') * 60 + +g('second') + d.getMilliseconds() / 1000 };
+}
+
+/* Tranche en cours : chaque heure pile + chaque programme fixe. Même ordre pour tout le monde. */
+let cache = {};
+function tranche() {
+  const t0 = Date.now();
+  if ((t0 >= CONCERT_FIN || concertTermine) && t0 < SPECIALE_FIN)
+    return { key: 'speciale', liste: speciale(), ecoule: Math.max(0, (t0 - CONCERT_FIN) / 1000) };
+  const { jour, s } = parisNow();
+  const fixes = {};
+  for (const [hm, t] of Object.entries(PROGRAMME)) { const [a, b] = hm.split(':').map(Number); fixes[a * 3600 + b * 60] = t; }
+  const debut = Math.max(Math.floor(s / 3600) * 3600, ...Object.keys(fixes).map(Number).filter(x => x <= s));
+  const key = jour + '/' + debut;
+  if (cache.key !== key) {
+    let graine = 0;
+    for (const c of key) graine = (Math.imul(graine, 31) + c.charCodeAt(0)) | 0;
+    const alea = () => {
+      graine = (graine + 0x6D2B79F5) | 0;
+      let t = Math.imul(graine ^ (graine >>> 15), 1 | graine);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const songs = [...playlistSource];
+    for (let i = songs.length - 1; i > 0; i--) { const j = Math.floor(alea() * (i + 1)); [songs[i], songs[j]] = [songs[j], songs[i]]; }
+    const titre = (fixes[debut] || '').toLowerCase();
+    const k = songs.findIndex(x => x.titre.toLowerCase() === titre);
+    if (k > 0) songs.unshift(...songs.splice(k, 1));
+    const liste = [];
+    songs.forEach((x, n) => {
+      liste.push(x);
+      if (estMJ(x) && Date.now() < SPECIALE_FIN) liste.push(JINGLE_MJ);   // le jingle suit chaque titre de Michael Jackson
+      if (JINGLES.length && n % SONGS_BETWEEN_JINGLES === SONGS_BETWEEN_JINGLES - 1)
+        liste.push({ url: JINGLES[Math.floor(n / SONGS_BETWEEN_JINGLES) % JINGLES.length], jingle: true });
+    });
+    cache = { key, liste };
+  }
+  return { key, liste: cache.liste, ecoule: s - debut };
+}
+
+function lireDuree(item) {
+  if (item.duree) durees.set(item.url, item.duree);
+  if (durees.has(item.url)) return Promise.resolve();
+  return new Promise(ok => {
+    const v = document.createElement('video');
+    const fin = d => { clearTimeout(t); durees.set(item.url, d > 0 && isFinite(d) ? d : (item.jingle ? 10 : 240)); v.removeAttribute('src'); v.load(); ok(); };
+    const t = setTimeout(() => fin(0), 12000);
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => fin(v.duration);
+    v.onerror = () => fin(0);
+    v.src = item.url;
+  });
+}
+
+/* Trouve le clip à l'antenne ; charge seulement les durées nécessaires */
+async function position() {
+  for (;;) {
+    const t = tranche();
+    let reste = t.ecoule, i = 0;
+    while (i < t.liste.length && durees.has(t.liste[i].url) && reste >= durees.get(t.liste[i].url)) reste -= durees.get(t.liste[i++].url);
+    if (i >= t.liste.length) i = t.liste.length - 1;
+    if (durees.has(t.liste[i].url)) return { key: t.key, liste: t.liste, i, offset: reste };
+    await Promise.all(t.liste.slice(i, i + 6).map(lireDuree));
+  }
+}
+
+function diffuser(p, i, offset) {
+  onAir = { key: p.key, i };
+  playlist = p.liste;          // le bandeau lit le titre ici
+  currentIndex = i;
+  const item = p.liste[i];
+  if (offset <= 5) offset = 0; // quelques secondes de retard : on reprend au début
+  const v = getEl(item.url, 'auto');
+  v._jingle = !!item.jingle;
+  activate(v, item, offset);
+  p.liste.slice(i + 1, i + 3).forEach(x => { boost(x.url); lireDuree(x); });
+}
+
+let calage = false;
+/* Règle : un clip qui est en train de jouer n'est JAMAIS coupé.
+   Le changement de programmation attend la fin du clip en cours. */
+async function caler(fini) {
+  if (gererConcert(fini)) return;
+  if (calage) return;
+  calage = true;
+  const p = await position();
+  calage = false;
+  if (gererConcert(fini)) return;   // 18h00 a pu sonner pendant l'attente
+  if (!onAir) return diffuser(p, p.i, p.offset);
+  if (player.ended) fini = true;
+  if (!fini && !player.paused) return;                 // le clip joue : on le laisse finir
+  const memeTranche = onAir.key === p.key;
+  if (!fini) {                                         // vidéo en pause : retour au direct si besoin
+    if (!memeTranche || p.i > onAir.i + 1) diffuser(p, p.i, p.offset);
+    return;
+  }
+  const suivant = memeTranche ? onAir.i + 1 : 0;       // nouvelle tranche : depuis son premier titre
+  if (p.i > suivant + 2) diffuser(p, p.i, p.offset);   // très gros retard : retour au direct
+  else diffuser(p, suivant % p.liste.length, 0);       // clip suivant, depuis le début
+}
+
+/* Sécurité : si un clip reste figé 20 secondes, on passe au suivant */
+let dernierTemps = -1, secondesFigees = 0;
+function surveiller() {
+  majLogo(player._item);   // retire le logo MJ à minuit
+  const fige = !player.paused && player.currentTime === dernierTemps;
+  dernierTemps = player.currentTime;
+  secondesFigees = fige ? secondesFigees + 1 : 0;
+  if (secondesFigees >= 20) { secondesFigees = 0; caler(true); }
+  else caler(false);
+}
+
+function activate(v, item, offset = 0) {
+  const old = player;
+  if (old && old !== v) {
+    old.pause();
+    old.classList.remove('pv-active');
+    old.muted = true;
+    try { old.currentTime = 0; } catch (e) {}   // prêt à repartir du début s'il est rejoué
+  }
+  player = v;
+  v.preload = 'auto';
+  v.muted = false;
+  const aller = () => { try { v.currentTime = offset; } catch (e) {} };
+  if (v.readyState >= 1) aller(); else v.addEventListener('loadedmetadata', aller, { once: true });
+  v.style.objectFit = item.dezoom ? 'contain' : 'cover';
+  v.classList.add('pv-active');
+  resetLowerThird();
+  document.body.classList.toggle('mode-jingle', !!item.jingle);
+  v._item = item;
+  majLogo(item);
+  v._jingle = !!item.jingle;
+  if (item.jingle) {
+    // jingle : on coupe tout habillage en cours (horloge + animation d'intro)
+    clearTimeout(clockIntroTimer1); clearTimeout(clockIntroTimer2);
+    document.getElementById('parisTime').style.opacity = '0';
+    document.getElementById('clockIntro').style.display = 'none';
+  } else {
+    triggerClockIntro();
+  }
+  v.play().catch(() => {});
+}
+
+function loadVideo(index) {
+  if (index >= playlist.length) { shuffle(playlist); index = 0; }
+  if (index < 0) index = playlist.length - 1;
+  currentIndex = index;
+  const item = playlist[currentIndex];
+  activate(getEl(item.url, 'auto'), item);
+  boostNext();
+  if (!warmStarted) {                     // on lance le préchargement général une fois le 1er clip démarré
+    warmStarted = true;
+    player.addEventListener('playing', () => setTimeout(warmAll, 1500), { once: true });
+  }
+}
+
+/* Appelé quand on survole / touche un résultat de recherche */
+function prefetchForSearch(item) {
+  if (item.url !== playlist[currentIndex]?.url) boost(item.url);
+}
+
+function onEnded(e) {
+  if (e.target === player) caler(true);
+}
+
+/* ── GESTION DU LOWER THIRD ── */
+let ltTimer = null;
+let ltRollInterval = null;
+let ltActive = false;
+let widthsArray = [0, 0, 0, 0];
+let ltStep = 0;
+let WHITE_H = 50;
+
+function resetLowerThird() {
+  clearTimeout(ltTimer);
+  clearInterval(ltRollInterval);
+
+  const lt = document.getElementById('lowerThird');
+  lt.style.display = 'none';
+
+  const elements = lt.querySelectorAll(
+    '.line, .red-block, .red-wipe, .sub-text-area, .white-wipe'
+  );
+
+  elements.forEach(el => {
+    el.classList.remove('lt-enter', 'lt-exit', 'lt-moving', 'lt-ready', 'lt-out');
+    el.style.animation = '';
+    el.style.transformOrigin = '';
+  });
+
+  const whiteBlock = document.getElementById('whiteBlock');
+  const whiteWipe = document.getElementById('ltWhiteWipe');
+  whiteBlock.style.transition = '';
+  whiteBlock.style.width = '';
+  whiteBlock.style.opacity = '';
+  whiteBlock.style.left = '';
+  whiteWipe.style.width = '';
+  whiteWipe.style.left = '';
+
+  document.getElementById('textRoller').style.transform =
+    'translateY(0px)';
+
+  ltActive = false;
+}
+
+function triggerLowerThird() {
+
+  if (ltActive) return;
+  if (player && player._jingle) return;   // pas de lower third pendant le jingle
+
+  const current = playlist[currentIndex];
+
+  if (current.jingle || (!current.concert && !current.url.includes('files.catbox.moe'))) return;
+
+  ltActive = true;
+
+  document.getElementById('ltArtistText').textContent =
+    current.concert ? 'VOUS REGARDEZ' : current.artiste.toUpperCase();
+
+  document.getElementById('ltItem0').firstElementChild.textContent =
+    current.titre.toUpperCase();
+
+  document.getElementById('ltItem1').firstElementChild.textContent =
+    current.compositeurs
+      ? current.compositeurs.toUpperCase()
+      : 'COMPOSITEUR INCONNU';
+
+  document.getElementById('ltItem2').firstElementChild.textContent =
+    `${current.label.toUpperCase()} ${current.annee}`;
+
+  document.getElementById('ltItem3').firstElementChild.textContent =
+    current.titre.toUpperCase();
+
+  const lt = document.getElementById('lowerThird');
+  lt.style.display = 'block';
+
+  WHITE_H = document.getElementById('whiteBlock').offsetHeight || WHITE_H;
+
+  const whiteBlock = document.getElementById('whiteBlock');
+  const whiteWipe = document.getElementById('ltWhiteWipe');
+  const textRoller = document.getElementById('textRoller');
+
+  /* Calcul de la position du bloc blanc */
+
+  const artistText = document.getElementById('ltArtistText');
+  const artistStr = artistText.textContent;
+
+  let offset3Letters = 0;
+
+  {
+    const cs = getComputedStyle(artistText);
+    const redBlockStyle = getComputedStyle(document.querySelector('.red-block'));
+
+    const padLeft = (parseFloat(redBlockStyle.paddingLeft) || 0) +
+                    (parseFloat(redBlockStyle.borderLeftWidth) || 0);
+
+    const measureSpan = document.createElement('span');
+
+    measureSpan.style.cssText = `
+      font-family: ${cs.fontFamily};
+      font-size: ${cs.fontSize};
+      font-weight: ${cs.fontWeight};
+      letter-spacing: ${cs.letterSpacing};
+      white-space: pre;
+      position: absolute;
+      visibility: hidden;
+    `;
+
+    measureSpan.textContent = artistStr.slice(
+      0,
+      Math.min(3, artistStr.length)
+    );
+
+    document.body.appendChild(measureSpan);
+
+    offset3Letters = padLeft + measureSpan.offsetWidth;
+
+    document.body.removeChild(measureSpan);
+  }
+
+  /* Largeurs des textes */
+
+  widthsArray = [0, 1, 2, 3].map(i =>
+    document.getElementById('ltItem' + i).offsetWidth
+  );
+
+  /* Positionnement simultané du bloc blanc ET du rideau noir */
+  whiteBlock.style.left = `${offset3Letters}px`;
+  whiteBlock.style.width = `${widthsArray[0]}px`;
+
+  whiteWipe.style.left = `${offset3Letters}px`;
+  whiteWipe.style.width = `${widthsArray[0]}px`;
+
+  textRoller.style.transition = 'none';
+  textRoller.style.transform = `translateY(${-3 * WHITE_H}px)`;
+
+  setTimeout(() => {
+    textRoller.style.transition = '';
+  }, 50);
+
+  /* Lancement des animations d'entrée */
+  const enterElements = lt.querySelectorAll(
+    '.line, .red-block, .red-wipe, .sub-text-area, .white-wipe'
+  );
+  enterElements.forEach(el => el.classList.add('lt-enter'));
+
+  /* Une fois le rideau noir rétracté (1.05s), activation de la transition fluide de largeur */
+  setTimeout(() => {
+    whiteBlock.classList.remove('lt-enter');
+    whiteBlock.classList.add('lt-ready');
+  }, 1050);
+
+  /* Ajustement ligne 5 */
+
+  const l5 = lt.querySelector('.l-5');
+
+  if (l5) {
+    l5.style.left = `${offset3Letters}px`;
+    l5.style.width =
+      `calc(1197 * var(--u) - ${offset3Letters}px)`;
+  }
+
+  const l5a = lt.querySelector('.l-5a');
+
+  if (l5a) {
+    l5a.style.width =
+      `calc(124 * var(--u) + ${offset3Letters}px)`;
+  }
+
+  /* Ligne 6 : ne dépasse pas le rectangle blanc par la gauche.
+     Bord gauche = bord gauche du rectangle blanc + 8u (marge pour l'oscillation
+     scanMoveInverse qui recule de 8u). Le bord droit reste à 1422u comme avant. */
+  const l6 = lt.querySelector('.l-6');
+
+  if (l6) {
+    l6.style.left = `calc(${offset3Letters}px + 8 * var(--u))`;
+    l6.style.width = `calc(1414 * var(--u) - ${offset3Letters}px)`;
+  }
+
+  setTimeout(() => {
+    if (l5) l5.classList.add('lt-moving');
+  }, 900);
+
+  /* Défilement des informations */
+
+  let step = 0;
+  ltStep = 0;
+
+  // Concert : le titre reste seul, sans compositeur, label ni année
+  if (!current.concert) ltRollInterval = setInterval(() => {
+
+    step++;
+    ltStep = step;
+
+    if (step <= 3) {
+
+      /* La fenêtre de découpe est élargie au plus large des textes ;
+         chaque rectangle blanc garde sa largeur exacte. Les deux
+         descendent ensemble : l'ancien sort en bas, le nouveau entre par le haut. */
+      whiteBlock.style.width = `${Math.max(...widthsArray)}px`;
+
+      textRoller.style.transform =
+        `translateY(${-3 * WHITE_H + step * WHITE_H}px)`;
+    }
+
+    if (step === 3) {
+      clearInterval(ltRollInterval);
+    }
+
+  }, 2500);
+
+  /* Durée d'affichage */
+
+  ltTimer = setTimeout(() => {
+    closeLowerThird();
+  }, SHOW_DURATION * 1000);
+}
+
+/* FERMETURE DU LOWER THIRD */
+
+function closeLowerThird() {
+  if (!ltActive) return;
+  clearTimeout(ltTimer);
+  clearInterval(ltRollInterval);
+
+  const lt = document.getElementById('lowerThird');
+  const whiteBlock = document.getElementById('whiteBlock');
+
+  // La fenêtre reprend la largeur du texte affiché pour que la sortie reste identique
+  whiteBlock.style.width = `${widthsArray[ltStep] || widthsArray[0]}px`;
+
+  // On enlève l'état d'entrée et on joue la séquence inverse
+  lt.querySelectorAll('.line, .red-block, .red-wipe, .sub-text-area, .white-wipe').forEach(el => {
+    el.classList.remove('lt-enter', 'lt-moving', 'lt-ready', 'lt-exit');
+    el.style.animation = '';
+    void el.offsetWidth;
+    el.classList.add('lt-out');
+  });
+
+  // Fin de la sortie : remise à zéro complète
+  setTimeout(() => {
+    resetLowerThird();
+    const l5 = lt.querySelector('.l-5');
+    if (l5) { l5.style.left = ''; l5.style.width = ''; }
+    const l5a = lt.querySelector('.l-5a');
+    if (l5a) l5a.style.width = '';
+    const l6 = lt.querySelector('.l-6');
+    if (l6) { l6.style.left = ''; l6.style.width = ''; }
+  }, 1100);
+}
+
+function onTimeUpdate(e) {
+  if (e.target !== player) return;
+  const current = player.currentTime;
+  const total = player.duration;
+  if (!total) return;
+
+  if (current >= SHOW_AFTER && current < SHOW_AFTER + 1 && !ltActive) {
+    triggerLowerThird();
+  }
+  const avantFin = player._url === CONCERT.url ? CONCERT_AVANT_FIN : BEFORE_END;
+  if (total - current <= avantFin && total - current > avantFin - 1 && !ltActive) {
+    triggerLowerThird();
+  }
+}
+
+/* ── SPLASH ── */
+const splashBtn = document.getElementById('splashBtn');
+splashBtn.disabled = true;
+splashBtn.textContent = 'Connexion au direct…';
+const pret = () => { splashBtn.disabled = false; splashBtn.textContent = '▶ REGARDER'; };
+if (concertALAntenne()) pret(); else position().then(pret);
+splashBtn.addEventListener('click', async () => {
+  const p = concertALAntenne() ? null : await position();
+  document.getElementById('splash').style.display = 'none';
+  if (concertALAntenne() || !p) diffuserConcert();
+  else diffuser(p, p.i, p.offset);
+  setInterval(surveiller, 1000);
+});
+/* Un clic sur l'image relance la lecture si le navigateur l'a mise en pause */
+document.addEventListener('click', () => { if (onAir && player.paused) player.play().catch(() => {}); });
+
+/* ── MOTEUR DE RECHERCHE ── */
+(function(){
+  const input = document.getElementById('searchInput');
+  const results = document.getElementById('searchResults');
+
+  function renderResults(query) {
+    results.innerHTML = '';
+    
+    if (!query.trim()) {
+      const top7 = playlist.filter((x, i, a) => !x.jingle && a.findIndex(y => y.url === x.url) === i);
+      const header = document.createElement('div');
+      header.style.fontSize = '12px';
+      header.style.color = 'rgba(255,255,255,0.4)';
+      header.style.padding = '8px 14px 4px 14px';
+      header.style.textTransform = 'uppercase';
+      header.style.letterSpacing = '1px';
+      header.textContent = 'Suggestions :';
+      results.appendChild(header);
+
+      top7.forEach(item => createResultItem(item));
+      results.style.display = 'block';
+      return;
+    }
+    
+    const matched = playlistSource.filter(item => 
+      item.titre.toLowerCase().includes(query.toLowerCase()) ||
+      item.artiste.toLowerCase().includes(query.toLowerCase())
+    );
+
+    if (matched.length === 0) { results.style.display = 'none'; return; }
+
+    matched.forEach(item => createResultItem(item));
+    results.style.display = 'block';
+  }
+
+  function createResultItem(item) {
+    const div = document.createElement('div');
+    div.innerHTML = `${item.titre} <br><span>${item.artiste}</span>`;
+    ['mouseenter','touchstart','pointerdown'].forEach(ev =>
+      div.addEventListener(ev, () => prefetchForSearch(item), { passive: true }));
+    div.addEventListener('click', () => {
+      const foundIndex = playlist.findIndex(p => p.url === item.url);
+      if (foundIndex !== -1) {
+        loadVideo(foundIndex);
+      } else {
+        playlist.splice(currentIndex + 1, 0, item);
+        loadVideo(currentIndex + 1);
+      }
+      input.value = '';
+      results.style.display = 'none';
+    });
+    results.appendChild(div);
+  }
+
+  input.addEventListener('input', () => renderResults(input.value));
+  input.addEventListener('focus', () => { showControls(); renderResults(input.value); });
+  
+  document.addEventListener('click', e => {
+    if (!document.getElementById('searchWrapper').contains(e.target)) {
+      results.style.display = 'none';
+    }
+  });
+})();
+
+/* ── FULLSCREEN ── */
+document.getElementById('fullscreenBtn').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+});
+
+/* ── HORLOGE PARIS ── */
+function updateParisTime() {
+  const now = new Date();
+  const options = { timeZone: 'Europe/Paris', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' };
+  const parts = new Intl.DateTimeFormat('fr-FR', options).formatToParts(now);
+  const get = (t) => parts.find(p => p.type === t)?.value ?? '00';
+  document.getElementById('clockHour').textContent = get('hour');
+  document.getElementById('clockMin').textContent = get('minute');
+  const sec = parseInt(get('second'), 10);
+  document.getElementById('clockSecFill').style.width = (sec / 59 * 100) + '%';
+}
+setInterval(updateParisTime, 1000);
+updateParisTime();
+
+/* ── CONTRÔLES AUTO-MASQUAGE ── */
+let hideControlsTimer = null;
+function showControls() {
+  document.body.classList.remove('controls-hidden');
+  clearTimeout(hideControlsTimer);
+  hideControlsTimer = setTimeout(() => document.body.classList.add('controls-hidden'), 3000);
+}
+document.addEventListener('mousemove', showControls);
+document.addEventListener('touchstart', showControls);
+
+/* ── TVFRAME + PLAYER RESIZE ── */
+function resizeTvFrame() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let fw, fh;
+  if (vw / vh > 16 / 9) {
+    fh = vh; fw = vh * 16 / 9;
+  } else {
+    fw = vw; fh = vw * 9 / 16;
+  }
+  const frame = document.getElementById('tvFrame');
+  frame.style.width  = fw + 'px';
+  frame.style.height = fh + 'px';
+  frame.style.setProperty('--u', (fw / 2080) + 'px');
+  document.querySelectorAll('.pv').forEach(el => {
+    el.style.width  = fw + 'px';
+    el.style.height = fh + 'px';
+  });
+}
+resizeTvFrame();
+window.addEventListener('resize', resizeTvFrame);
+window.addEventListener('orientationchange', () => setTimeout(resizeTvFrame, 100));
+
+syncClockIntroSize();
+window.addEventListener('resize', syncClockIntroSize);
+window.addEventListener('orientationchange', () => setTimeout(syncClockIntroSize, 100));
+</script>
+<div id="sim" style="position:fixed;left:8px;bottom:8px;z-index:10000;background:rgba(0,0,0,.85);color:#fff;font:13px sans-serif;padding:8px;border:1px solid #fff;border-radius:6px;max-width:340px">
+  <button id="simCacher">Simulation ▾</button>
+  <div id="simCorps">
+    <p id="simInfo" style="margin:6px 0;white-space:pre-line"></p>
+    <div>Changer l’heure (la page se recharge) :</div>
+    <button data-h="2026-12-24T17:59:40">17:59:40 début concert</button>
+    <button data-h="2026-12-24T20:01:45">20:01:45 passage spéciale</button>
+    <button data-h="2026-12-24T23:59:30">23:59:30 passage minuit</button>
+    <button data-h="2026-12-25T00:05:00">25/12 00:05</button>
+    <button data-h="">Heure réelle</button>
+    <div style="margin-top:6px">Avancer dans la vidéo :</div>
+    <button data-v="debut">à 12 s</button>
+    <button data-v="retour">5 s avant le retour du lower third</button>
+    <button data-v="fin">10 s avant la fin</button>
+  </div>
+</div>
+<script>
+document.getElementById('simCacher').onclick = () => {
+  const c = document.getElementById('simCorps'); c.hidden = !c.hidden;
+};
+document.querySelectorAll('#sim [data-h]').forEach(b => b.onclick = () => {
+  location.hash = b.dataset.h; location.reload();
+});
+document.querySelectorAll('#sim [data-v]').forEach(b => b.onclick = () => {
+  if (!player || !isFinite(player.duration)) return;
+  const avant = player._url === CONCERT.url ? CONCERT_AVANT_FIN : BEFORE_END;
+  const t = { debut: 12, retour: player.duration - avant - 5, fin: player.duration - 10 }[b.dataset.v];
+  resetLowerThird();
+  player.currentTime = Math.max(0, t);
+});
+const mmss = x => isFinite(x) ? Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0') : '--';
+setInterval(() => {
+  let txt = 'Heure simulée : ' + new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris' });
+  if (player) txt += '\n' + (player._item?.titre || '') + '\nPosition ' + mmss(player.currentTime) + ' / ' + mmss(player.duration)
+                  + ' (reste ' + mmss(player.duration - player.currentTime) + ')';
+  document.getElementById('simInfo').textContent = txt;
+}, 500);
+</script>
+</body>
+</html>
