@@ -213,6 +213,14 @@ button {
   transition: opacity 0.4s ease;
 }
 body.mode-mj #promoMJ { opacity: 1; }
+/* Logo de la Spéciale : même taille que l'horloge, en miroir à droite */
+#promoMJ.logo-speciale {
+  left: calc(1784 * var(--u));
+  top: calc(87 * var(--u));
+  width: calc(129 * var(--u));
+  height: calc(116 * var(--u));
+  object-position: center;
+}
 
 /* JINGLE : aucun habillage à l'écran (ni logo, ni heure, ni lower third, ni image) */
 body.mode-jingle #logo,
@@ -1362,8 +1370,10 @@ function speciale() {
 function majLogo(item) {
   if (!item) return;
   const img = document.getElementById('promoMJ');
-  const visible = !!item.speciale || (estMJ(item) && Date.now() < SPECIALE_FIN);
-  const src = item.speciale ? LOGO_SPECIALE : LOGO_MJ;
+  const special = !!(item.speciale || item.concert);   // concert + Spéciale
+  const visible = special || (estMJ(item) && Date.now() < SPECIALE_FIN);
+  const src = special ? LOGO_SPECIALE : LOGO_MJ;
+  img.classList.toggle('logo-speciale', special);
   if (visible && img.getAttribute('src') !== src) img.setAttribute('src', src);
   document.body.classList.toggle('mode-mj', visible);
 }
@@ -1388,13 +1398,9 @@ function gererConcert(fini) {
   if (avant > 0 && avant <= 60000) getEl(CONCERT.url, 'auto');
 
   if (onAir && player && player._url === CONCERT.url) {
-    if (player.ended) {                       // fin du concert : jingle, puis programmation normale
+    if (player.ended) {                       // fin du concert : on enchaîne sans jingle
       concertTermine = true;
-      onAir = { key: 'apres-concert', i: 0 };
-      playlist = [JINGLE_MJ];
-      currentIndex = 0;
-      activate(getEl(JINGLE_MJ.url, 'auto'), JINGLE_MJ);
-      return true;
+      return false;
     }
     if (!concertALAntenne()) return false;    // léger retard après 20:02:05 : on le laisse finir
     if ((fini || player.error) && Date.now() - concertEssai > 10000) {  // flux bloqué : on le recharge
